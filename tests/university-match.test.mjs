@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+import { transformWithEsbuild } from "vite";
+
+const source = new URL("../src/lib/university-match.ts", import.meta.url);
+const { code } = await transformWithEsbuild(await readFile(source, "utf8"), source.pathname);
+const { calculateMatchScore } = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
+const prefs = {
+  currentGpa: 3.5, degreeLevel: "master", budgetMin: 0, budgetMax: 5000,
+  targetCountries: [], preferredFields: [],
+};
+const program = {
+  avg_gpa: 3.1, min_gpa: 3.8, tuition_usd: 50000, scholarship_available: false,
+  degree_level: "master", field: "engineering", university: { country: "Test", ranking_qs: 40 },
+};
+
+test("high preference score does not hide a GPA or budget conflict", () => {
+  const result = calculateMatchScore(program, prefs);
+  assert.equal(result.score, 90);
+  assert.equal("category" in result, false);
+  assert.match(result.warnings.join(" "), /低于记录的最低 GPA.*学费超过预算上限.*不计入资助/);
+});
+
+test("unknown GPA is not substituted; recorded zero remains a numeric GPA", () => {
+  const result = calculateMatchScore(program, { ...prefs, currentGpa: null });
+  assert.equal(result.score, 50);
+  assert.match(result.warnings.join(" "), /GPA 未填写/);
+  assert.equal(calculateMatchScore(program, { ...prefs, currentGpa: 84.6 }).score, 50);
+  const zero = calculateMatchScore(program, { ...prefs, currentGpa: 0 });
+  assert.equal(zero.score, 55);
+  assert.match(zero.warnings.join(" "), /低于记录的最低 GPA/);
+});
+
+test("possible scholarships do not make over-budget tuition affordable", () => {
+  const result = calculateMatchScore({ ...program, scholarship_available: true }, prefs);
+  assert.match(result.warnings.join(" "), /学费超过预算上限.*是否获奖待核实/);
+  assert.equal(result.score, 90);
+});
+
+test("zero tuition fits a zero budget; missing tuition and GPA figures are unknown", () => {
+  const free = calculateMatchScore({ ...program, tuition_usd: 0 }, { ...prefs, budgetMax: 0 });
+  assert.equal(free.score, 100);
+  const unknown = calculateMatchScore({ ...program, min_gpa: null, avg_gpa: null, tuition_usd: null }, prefs);
+  assert.match(unknown.warnings.join(" "), /最低 GPA.*平均 GPA.*学费未录入/);
+  assert.equal(unknown.score, 50);
+});

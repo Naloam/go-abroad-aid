@@ -1,3 +1,4 @@
+import { calculateMatchScore, isFourPointGpa, type Preferences } from "@/lib/university-match";
 import { useState, useEffect } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
@@ -53,16 +54,7 @@ interface Program {
 interface MatchResult extends Program {
   matchScore: number;
   matchReason: string[];
-  category: 'safety' | 'match' | 'reach';
-}
-
-interface Preferences {
-  targetCountries: string[];
-  degreeLevel: string;
-  budgetMin: number;
-  budgetMax: number;
-  preferredFields: string[];
-  currentGpa: number;
+  warnings: string[];
 }
 
 const UniversityMatch = () => {
@@ -74,12 +66,12 @@ const UniversityMatch = () => {
     budgetMin: 0,
     budgetMax: 100000,
     preferredFields: [],
-    currentGpa: 3.5
+    currentGpa: null
   });
   const [programs, setPrograms] = useState<Program[]>([]);
   const [matchResults, setMatchResults] = useState<MatchResult[]>([]);
   const [loading, setLoading] = useState(false);
-  const [userGpa, setUserGpa] = useState<number>(0);
+  const [userGpa, setUserGpa] = useState<number | null>(null);
   
   const countries = ['United States', 'United Kingdom', 'Canada', 'Australia'];
   const fields = ['engineering', 'business', 'arts', 'science', 'medicine'];
@@ -100,18 +92,20 @@ const UniversityMatch = () => {
     try {
       const { data, error } = await supabase
         .from('transcripts')
-        .select('weighted_gpa')
+        .select('weighted_gpa, gpa_scale')
         .eq('user_id', user.id)
         .order('created_at', { ascending: false })
         .limit(1)
         .single();
 
       if (data && !error) {
-        setUserGpa(data.weighted_gpa || 0);
-        setPreferences(prev => ({ ...prev, currentGpa: data.weighted_gpa || 3.5 }));
+        const derivedGpa = ["4.0", "4.0标准制", "百分制转4.0"].includes(data.gpa_scale ?? "") &&
+          isFourPointGpa(data.weighted_gpa) ? data.weighted_gpa : null;
+        setUserGpa(derivedGpa);
+        setPreferences(prev => ({ ...prev, currentGpa: prev.currentGpa ?? derivedGpa }));
       }
     } catch (error) {
-      console.log('未找到GPA记录，使用默认值');
+      console.log('未找到可用 GPA 记录');
     }
   };
 
@@ -136,86 +130,16 @@ const UniversityMatch = () => {
     }
   };
 
-  const calculateMatchScore = (program: Program, prefs: Preferences): { score: number; reasons: string[]; category: 'safety' | 'match' | 'reach' } => {
-    let score = 0;
-    const reasons: string[] = [];
-
-    // GPA匹配度 (40分)
-    const gpaGap = prefs.currentGpa - (program.avg_gpa || 3.0);
-    if (gpaGap >= 0.3) {
-      score += 40;
-      reasons.push(`GPA优势明显 (${prefs.currentGpa} vs ${program.avg_gpa})`);
-    } else if (gpaGap >= 0) {
-      score += 30;
-      reasons.push(`GPA达到平均水平`);
-    } else if (gpaGap >= -0.2) {
-      score += 20;
-      reasons.push(`GPA接近要求`);
-    } else {
-      score += 5;
-      reasons.push(`GPA低于平均要求`);
-    }
-
-    // 国家匹配 (20分)
-    if (prefs.targetCountries.length === 0 || prefs.targetCountries.includes(program.university.country)) {
-      score += 20;
-      if (prefs.targetCountries.includes(program.university.country)) {
-        reasons.push(`符合目标国家偏好`);
-      }
-    }
-
-    // 学位层次匹配 (15分)
-    if (program.degree_level === prefs.degreeLevel) {
-      score += 15;
-      reasons.push(`学位层次匹配`);
-    }
-
-    // 专业领域匹配 (10分)
-    if (prefs.preferredFields.length === 0 || prefs.preferredFields.includes(program.field || '')) {
-      score += 10;
-      if (prefs.preferredFields.includes(program.field || '')) {
-        reasons.push(`专业领域匹配`);
-      }
-    }
-
-    // 学费预算匹配 (10分)
-    if (program.tuition_usd && program.tuition_usd >= prefs.budgetMin && program.tuition_usd <= prefs.budgetMax) {
-      score += 10;
-      reasons.push(`学费在预算范围内`);
-    }
-
-    // 排名加分 (5分)
-    if (program.university.ranking_qs && program.university.ranking_qs <= 50) {
-      score += 5;
-      reasons.push(`世界顶尖大学`);
-    } else if (program.university.ranking_qs && program.university.ranking_qs <= 200) {
-      score += 3;
-      reasons.push(`世界知名大学`);
-    }
-
-    // 确定申请类别
-    let category: 'safety' | 'match' | 'reach';
-    if (gpaGap >= 0.3) {
-      category = 'safety';
-    } else if (gpaGap >= -0.1) {
-      category = 'match';
-    } else {
-      category = 'reach';
-    }
-
-    return { score, reasons, category };
-  };
-
   const searchMatches = () => {
     setLoading(true);
     
     const results: MatchResult[] = programs.map(program => {
-      const { score, reasons, category } = calculateMatchScore(program, preferences);
+      const { score, reasons, warnings } = calculateMatchScore(program, preferences);
       return {
         ...program,
         matchScore: score,
         matchReason: reasons,
-        category
+        warnings
       };
     });
 
@@ -229,24 +153,6 @@ const UniversityMatch = () => {
       title: "匹配完成",
       description: `找到 ${results.length} 个匹配项目`,
     });
-  };
-
-  const getCategoryColor = (category: string) => {
-    switch (category) {
-      case 'safety': return 'bg-success text-success-foreground';
-      case 'match': return 'bg-warning text-warning-foreground';
-      case 'reach': return 'bg-destructive text-destructive-foreground';
-      default: return 'bg-secondary text-secondary-foreground';
-    }
-  };
-
-  const getCategoryLabel = (category: string) => {
-    switch (category) {
-      case 'safety': return '保底';
-      case 'match': return '匹配';
-      case 'reach': return '冲刺';
-      default: return '未知';
-    }
   };
 
   return (
@@ -277,20 +183,20 @@ const UniversityMatch = () => {
                 </CardHeader>
                 <CardContent className="space-y-6">
                   <div>
-                    <Label htmlFor="currentGpa">当前GPA</Label>
+                    <Label htmlFor="currentGpa">当前 GPA（4.0 制）</Label>
                     <Input
                       id="currentGpa"
                       type="number"
                       step="0.01"
                       min="0"
                       max="4"
-                      value={preferences.currentGpa}
+                      value={preferences.currentGpa ?? ""}
                       onChange={(e) => setPreferences(prev => ({ 
                         ...prev, 
-                        currentGpa: parseFloat(e.target.value) || 0 
+                        currentGpa: e.target.value === "" ? null : Number(e.target.value)
                       }))}
                     />
-                    {userGpa > 0 && (
+                    {userGpa !== null && (
                       <p className="text-xs text-muted-foreground mt-1">
                         系统检测到您的GPA: {userGpa}
                       </p>
@@ -396,10 +302,10 @@ const UniversityMatch = () => {
                           type="number"
                           min="0"
                           placeholder="100000"
-                          value={preferences.budgetMax || ''}
+                          value={preferences.budgetMax}
                           onChange={(e) => setPreferences(prev => ({ 
                             ...prev, 
-                            budgetMax: parseInt(e.target.value) || 100000 
+                            budgetMax: e.target.value === "" ? 100000 : Math.max(0, Number(e.target.value))
                           }))}
                         />
                       </div>
@@ -427,22 +333,11 @@ const UniversityMatch = () => {
                 </Card>
               ) : (
                 <div className="space-y-6">
-                  <div className="flex items-center justify-between">
+                  <div>
                     <h2 className="text-xl font-semibold">匹配结果</h2>
-                    <div className="flex items-center gap-4 text-sm text-muted-foreground">
-                      <div className="flex items-center gap-2">
-                        <div className="w-3 h-3 rounded-full bg-success"></div>
-                        保底院校
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <div className="w-3 h-3 rounded-full bg-warning"></div>
-                        匹配院校
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <div className="w-3 h-3 rounded-full bg-destructive"></div>
-                        冲刺院校
-                      </div>
-                    </div>
+                    <p className="text-sm text-muted-foreground">
+                      偏好分不代表录取概率。GPA 仅在计分口径一致时可比较，学费与资助以学校当年的官方信息为准。
+                    </p>
                   </div>
 
                   <div className="grid gap-6">
@@ -455,11 +350,8 @@ const UniversityMatch = () => {
                                 <CardTitle className="text-lg">
                                   {result.university.name}
                                 </CardTitle>
-                                <Badge className={getCategoryColor(result.category)}>
-                                  {getCategoryLabel(result.category)}
-                                </Badge>
                                 <Badge variant="outline" className="text-primary">
-                                  匹配度: {result.matchScore}%
+                                  偏好分：{result.matchScore}/100
                                 </Badge>
                               </div>
                               <CardDescription className="flex items-center gap-4">
@@ -479,7 +371,7 @@ const UniversityMatch = () => {
                               <div className="text-2xl font-bold text-primary mb-1">
                                 #{index + 1}
                               </div>
-                              <div className="text-xs text-muted-foreground">推荐排名</div>
+                              <div className="text-xs text-muted-foreground">偏好排序</div>
                             </div>
                           </div>
                         </CardHeader>
@@ -504,11 +396,11 @@ const UniversityMatch = () => {
                               </div>
                               <div className="flex items-center gap-2">
                                 <DollarSign className="h-4 w-4 text-muted-foreground" />
-                                <span>${result.tuition_usd?.toLocaleString()}/年</span>
+                                <span>{result.tuition_usd == null ? "学费待核实" : `USD ${result.tuition_usd.toLocaleString()}/年`}</span>
                               </div>
                               <div className="flex items-center gap-2">
                                 <TrendingUp className="h-4 w-4 text-muted-foreground" />
-                                <span>GPA要求: {result.avg_gpa}</span>
+                                <span>记录的最低 GPA：{result.min_gpa ?? "待核实"}</span>
                               </div>
                               <div className="flex items-center gap-2">
                                 <Globe className="h-4 w-4 text-muted-foreground" />
@@ -517,6 +409,12 @@ const UniversityMatch = () => {
                             </div>
 
                             <Separator />
+
+                            <div className="flex flex-wrap gap-2" aria-label="申请条件提醒">
+                              {result.warnings.map(warning => (
+                                <Badge key={warning} variant="outline">{warning}</Badge>
+                              ))}
+                            </div>
 
                             <div>
                               <h5 className="text-sm font-medium mb-2">匹配理由：</h5>
