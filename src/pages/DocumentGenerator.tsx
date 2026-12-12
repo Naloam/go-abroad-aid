@@ -28,6 +28,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { Header } from "@/components/Header";
+import { readDraftTexts, type DraftTexts } from "@/lib/application-draft";
 
 interface DocumentSource {
   id: string;
@@ -43,12 +44,9 @@ interface GeneratedSection {
   score: number;
 }
 
-interface ApplicationData {
+interface ApplicationData extends Partial<DraftTexts> {
   id: string;
   title: string;
-  personal_statement?: string;
-  resume_content?: string;
-  research_plan?: string;
   updated_at: string;
 }
 
@@ -57,6 +55,8 @@ const DocumentGenerator = () => {
   const { toast } = useToast();
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const busy = loading || generating || saving;
   const [applications, setApplications] = useState<ApplicationData[]>([]);
   const [currentApp, setCurrentApp] = useState<ApplicationData | null>(null);
   
@@ -107,8 +107,7 @@ const DocumentGenerator = () => {
       if (error) throw error;
       setApplications(data || []);
       if (data && data.length > 0) {
-        setCurrentApp(data[0]);
-        loadApplicationContent(data[0]);
+        selectApplication(data[0]);
       }
     } catch (error: any) {
       toast({
@@ -121,28 +120,25 @@ const DocumentGenerator = () => {
     }
   };
 
-  const loadApplicationContent = (app: ApplicationData) => {
-    if (app.personal_statement) {
-      setPersonalStatement(prev => ({
-        ...prev,
-        text: app.personal_statement || ""
-      }));
-    }
-    if (app.resume_content) {
-      setResume(prev => ({
-        ...prev,
-        text: app.resume_content || ""
-      }));
-    }
-    if (app.research_plan) {
-      setResearchPlan(prev => ({
-        ...prev,
-        text: app.research_plan || ""
-      }));
-    }
+  const selectApplication = (app: ApplicationData) => {
+    const draft = readDraftTexts(app);
+    setCurrentApp(app);
+    setPersonalStatement({ text: draft.personal_statement, sources: [], suggestions: [], score: 0 });
+    setResume({ text: draft.resume_content, sources: [], suggestions: [], score: 0 });
+    setResearchPlan({ text: draft.research_plan, sources: [], suggestions: [], score: 0 });
+    setPersonalDescription("");
+    setResumeDescription("");
+    setResearchDescription("");
   };
 
+  const editorDraft = (): DraftTexts => ({
+    personal_statement: personalStatement.text,
+    resume_content: resume.text,
+    research_plan: researchPlan.text,
+  });
+
   const generateDocument = async (type: 'personal_statement' | 'resume' | 'research_plan') => {
+    if (busy) return;
     setGenerating(true);
     try {
       // 获取用户的相关数据作为生成依据
@@ -222,7 +218,10 @@ const DocumentGenerator = () => {
       }
 
       // 保存到数据库
-      await saveApplication();
+      if (currentApp) {
+        const field = type === "resume" ? "resume_content" : type;
+        await persistDraft(currentApp.id, { ...editorDraft(), [field]: updatedSection.text });
+      }
 
       toast({
         title: "文档生成成功",
@@ -331,31 +330,33 @@ ${userDescription ? '5. 请根据学生自述的研究兴趣和想法进行个�
     return sources;
   };
 
+  const persistDraft = async (id: string, draft: DraftTexts) => {
+    const persisted = { ...draft, updated_at: new Date().toISOString() };
+    const { error } = await supabase.from("applications").update(persisted).eq("id", id);
+    if (error) throw error;
+    setApplications(previous => previous.map(app => app.id === id ? { ...app, ...persisted } : app));
+  };
+
   const saveApplication = async () => {
-    if (!currentApp) return;
-    
+    if (!currentApp || busy) return;
+    setSaving(true);
+
     try {
-      const { error } = await supabase
-        .from('applications')
-        .update({
-          personal_statement: personalStatement.text,
-          resume_content: resume.text,
-          research_plan: researchPlan.text,
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', currentApp.id);
-      
-      if (error) throw error;
+      await persistDraft(currentApp.id, editorDraft());
     } catch (error: any) {
       toast({
         title: "保存失败",
         description: error.message,
         variant: "destructive",
       });
+    } finally {
+      setSaving(false);
     }
   };
 
   const createNewApplication = async () => {
+    if (busy) return;
+    setSaving(true);
     try {
       const { data, error } = await supabase
         .from('applications')
@@ -368,14 +369,9 @@ ${userDescription ? '5. 请根据学生自述的研究兴趣和想法进行个�
       
       if (error) throw error;
       
-      setApplications([data, ...applications]);
-      setCurrentApp(data);
-      
-      // 重置编辑器状态
-      setPersonalStatement({ text: "", sources: [], suggestions: [], score: 0 });
-      setResume({ text: "", sources: [], suggestions: [], score: 0 });
-      setResearchPlan({ text: "", sources: [], suggestions: [], score: 0 });
-      
+      setApplications(previous => [data, ...previous]);
+      selectApplication(data);
+
       toast({
         title: "创建成功",
         description: "新的申请材料包已创建",
@@ -386,6 +382,8 @@ ${userDescription ? '5. 请根据学生自述的研究兴趣和想法进行个�
         description: error.message,
         variant: "destructive",
       });
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -625,11 +623,11 @@ ${userDescription ? '5. 请根据学生自述的研究兴趣和想法进行个�
             </p>
           </div>
           <div className="flex items-center gap-3">
-            <Button variant="outline" onClick={createNewApplication}>
+            <Button variant="outline" onClick={createNewApplication} disabled={busy}>
               <Plus className="mr-2 h-4 w-4" />
               新建申请包
             </Button>
-            <Button onClick={saveApplication} disabled={!currentApp}>
+            <Button onClick={saveApplication} disabled={!currentApp || busy}>
               <Save className="mr-2 h-4 w-4" />
               保存
             </Button>
@@ -649,10 +647,8 @@ ${userDescription ? '5. 请根据学生自述的研究兴趣和想法进行个�
                     key={app.id}
                     variant={currentApp?.id === app.id ? "default" : "outline"}
                     size="sm"
-                    onClick={() => {
-                      setCurrentApp(app);
-                      loadApplicationContent(app);
-                    }}
+                    disabled={busy || currentApp?.id === app.id}
+                    onClick={() => selectApplication(app)}
                   >
                     {app.title}
                   </Button>
@@ -675,7 +671,7 @@ ${userDescription ? '5. 请根据学生自述的研究兴趣和想法进行个�
                       size="sm"
                       variant="outline"
                       onClick={() => generateDocument(activeTab as any)}
-                      disabled={generating}
+                      disabled={busy}
                     >
                       {generating ? (
                         <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
@@ -738,6 +734,7 @@ ${userDescription ? '5. 请根据学生自述的研究兴趣和想法进行个�
                         </Label>
                         <Textarea
                           id="personal-statement"
+                          disabled={generating}
                           placeholder="在此编辑个人陈述...
 
 提示：一份优秀的个人陈述应包含：
@@ -781,6 +778,7 @@ ${userDescription ? '5. 请根据学生自述的研究兴趣和想法进行个�
                         </Label>
                         <Textarea
                           id="resume-content"
+                          disabled={generating}
                           placeholder="在此编辑简历内容...
 
 建议包含以下部分：
@@ -827,6 +825,7 @@ ${userDescription ? '5. 请根据学生自述的研究兴趣和想法进行个�
                         </Label>
                         <Textarea
                           id="research-plan"
+                          disabled={generating}
                           placeholder="在此编辑研究计划...
 
 研究计划应包含：
