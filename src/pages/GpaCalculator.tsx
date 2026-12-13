@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { Header } from "@/components/Header";
@@ -8,10 +8,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Trash2, Plus, Save, Calculator } from "lucide-react";
+
+import { gpaScales, parseGpaPoints } from "@/lib/gpa-grade";
 
 interface Grade {
   id?: string;
@@ -20,34 +21,8 @@ interface Grade {
   courseCode: string;
   credits: number;
   grade: string;
-  gpaPoints: number;
   courseType: string;
 }
-
-interface GpaScale {
-  name: string;
-  scale: { [key: string]: number };
-}
-
-const gpaScales: GpaScale[] = [
-  {
-    name: "4.0标准制",
-    scale: {
-      "A+": 4.0, "A": 4.0, "A-": 3.7,
-      "B+": 3.3, "B": 3.0, "B-": 2.7,
-      "C+": 2.3, "C": 2.0, "C-": 1.7,
-      "D+": 1.3, "D": 1.0, "F": 0.0
-    }
-  },
-  {
-    name: "百分制转4.0",
-    scale: {
-      "90-100": 4.0, "85-89": 3.7, "82-84": 3.3,
-      "78-81": 3.0, "75-77": 2.7, "72-74": 2.3,
-      "68-71": 2.0, "64-67": 1.7, "60-63": 1.0, "0-59": 0.0
-    }
-  }
-];
 
 const GpaCalculator = () => {
   const { user } = useAuth();
@@ -59,7 +34,7 @@ const GpaCalculator = () => {
   const [loading, setLoading] = useState(false);
 
   // 计算GPA的函数
-  const calculateGPA = (gradesList: Grade[]) => {
+  const calculateGPA = (gradesList: Array<Grade & { gpaPoints: number }>) => {
     if (gradesList.length === 0) return { totalCredits: 0, weightedGPA: 0, unweightedGPA: 0 };
     
     const totalCredits = gradesList.reduce((sum, grade) => sum + grade.credits, 0);
@@ -76,27 +51,6 @@ const GpaCalculator = () => {
     };
   };
 
-  // 从百分制成绩转换为GPA点数
-  const convertPercentToGPA = (grade: string): number => {
-    const numGrade = parseInt(grade);
-    if (isNaN(numGrade)) {
-      // 如果不是数字，尝试从字母等级转换
-      const scale = gpaScales.find(s => s.name === selectedScale)?.scale || {};
-      return scale[grade] || 0;
-    }
-    
-    if (numGrade >= 90) return 4.0;
-    if (numGrade >= 85) return 3.7;
-    if (numGrade >= 82) return 3.3;
-    if (numGrade >= 78) return 3.0;
-    if (numGrade >= 75) return 2.7;
-    if (numGrade >= 72) return 2.3;
-    if (numGrade >= 68) return 2.0;
-    if (numGrade >= 64) return 1.7;
-    if (numGrade >= 60) return 1.0;
-    return 0.0;
-  };
-
   // 添加新的成绩记录
   const addGrade = () => {
     const newGrade: Grade = {
@@ -105,7 +59,6 @@ const GpaCalculator = () => {
       courseCode: "",
       credits: 0,
       grade: "",
-      gpaPoints: 0,
       courseType: "regular"
     };
     setGrades([...grades, newGrade]);
@@ -116,11 +69,6 @@ const GpaCalculator = () => {
     const updatedGrades = [...grades];
     updatedGrades[index] = { ...updatedGrades[index], [field]: value };
     
-    // 如果更新的是成绩，自动计算GPA点数
-    if (field === 'grade') {
-      updatedGrades[index].gpaPoints = convertPercentToGPA(value as string);
-    }
-    
     setGrades(updatedGrades);
   };
 
@@ -129,9 +77,19 @@ const GpaCalculator = () => {
     setGrades(grades.filter((_, i) => i !== index));
   };
 
+  const evaluatedGrades = grades.map((grade) => ({
+    ...grade,
+    gpaPoints: parseGpaPoints(grade.grade, selectedScale),
+  }));
+  const validGrades = evaluatedGrades.filter(
+    (grade): grade is Grade & { gpaPoints: number } => grade.gpaPoints !== null,
+  );
+  const hasInvalidGrades = evaluatedGrades.length !== validGrades.length;
+  const stats = hasInvalidGrades ? null : calculateGPA(validGrades);
+
   // 保存成绩单到数据库
   const saveTranscript = async () => {
-    if (!user || grades.length === 0) {
+    if (!user || validGrades.length === 0 || !stats) {
       toast({
         title: "保存失败",
         description: "请先添加成绩记录",
@@ -142,7 +100,7 @@ const GpaCalculator = () => {
 
     setLoading(true);
     try {
-      const { totalCredits, weightedGPA, unweightedGPA } = calculateGPA(grades);
+      const { totalCredits, weightedGPA, unweightedGPA } = stats;
       
       let transcriptId = currentTranscriptId;
       
@@ -184,7 +142,7 @@ const GpaCalculator = () => {
       }
 
       // 插入成绩记录
-      const gradeRecords = grades.map(grade => ({
+      const gradeRecords = validGrades.map(grade => ({
         transcript_id: transcriptId,
         semester: grade.semester,
         course_name: grade.courseName,
@@ -216,8 +174,6 @@ const GpaCalculator = () => {
       setLoading(false);
     }
   };
-
-  const stats = calculateGPA(grades);
 
   return (
     <div className="min-h-screen bg-background">
@@ -255,7 +211,7 @@ const GpaCalculator = () => {
                   <div>
                     <Label htmlFor="gpaScale">GPA换算标准</Label>
                     <Select value={selectedScale} onValueChange={setSelectedScale}>
-                      <SelectTrigger>
+                      <SelectTrigger id="gpaScale">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -290,7 +246,7 @@ const GpaCalculator = () => {
                     </div>
                   ) : (
                     <div className="space-y-4">
-                      {grades.map((grade, index) => (
+                      {evaluatedGrades.map((grade, index) => (
                         <Card key={index} className="p-4">
                           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                             <div>
@@ -336,7 +292,8 @@ const GpaCalculator = () => {
                               <Label htmlFor={`grade-${index}`}>成绩</Label>
                               <Input
                                 id={`grade-${index}`}
-                                placeholder="85 或 A-"
+                                placeholder={selectedScale === gpaScales[0].name ? "85 或 A-" : "85"}
+                                aria-invalid={grade.grade.trim() !== "" && grade.gpaPoints === null}
                                 value={grade.grade}
                                 onChange={(e) => updateGrade(index, 'grade', e.target.value)}
                               />
@@ -345,7 +302,7 @@ const GpaCalculator = () => {
                               <Label>GPA点数</Label>
                               <div className="flex items-center h-10 px-3 rounded-md border border-input bg-muted">
                                 <span className="text-sm font-medium">
-                                  {grade.gpaPoints.toFixed(2)}
+                                  {grade.gpaPoints?.toFixed(2) ?? "—"}
                                 </span>
                               </div>
                             </div>
@@ -394,7 +351,7 @@ const GpaCalculator = () => {
                 <CardContent className="space-y-4">
                   <div className="text-center">
                     <div className="text-3xl font-bold text-primary mb-2">
-                      {stats.weightedGPA.toFixed(2)}
+                      {stats?.weightedGPA.toFixed(2) ?? "—"}
                     </div>
                     <Badge variant="secondary">加权GPA</Badge>
                   </div>
@@ -404,11 +361,11 @@ const GpaCalculator = () => {
                   <div className="space-y-3">
                     <div className="flex justify-between">
                       <span className="text-sm text-muted-foreground">总学分</span>
-                      <span className="font-medium">{stats.totalCredits}</span>
+                      <span className="font-medium">{grades.reduce((sum, grade) => sum + grade.credits, 0)}</span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-sm text-muted-foreground">非加权GPA</span>
-                      <span className="font-medium">{stats.unweightedGPA.toFixed(2)}</span>
+                      <span className="font-medium">{stats?.unweightedGPA.toFixed(2) ?? "—"}</span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-sm text-muted-foreground">课程数量</span>
@@ -418,10 +375,15 @@ const GpaCalculator = () => {
 
                   <Separator />
 
-                  <Button 
+                  {hasInvalidGrades && (
+                    <p className="text-sm text-muted-foreground" role="status">
+                      请补全成绩，并使用当前标准支持的格式，再计算或保存 GPA。
+                    </p>
+                  )}
+                  <Button
                     onClick={saveTranscript} 
                     className="w-full" 
-                    disabled={loading || grades.length === 0}
+                    disabled={loading || grades.length === 0 || hasInvalidGrades}
                   >
                     <Save className="h-4 w-4 mr-2" />
                     {loading ? '保存中...' : '保存成绩单'}
