@@ -45,3 +45,10 @@ export const parseGpaPoints = (input: string, scaleName: string): number | null 
     ? scale[letter]
     : null;
 };
+
+export const parseGpaCredits = (input: string): number | null => {
+  const credits = input.trim();
+  if (!/^(?:\d+\.?\d*|\.\d+)$/.test(credits)) return null;
+  const value = Number(credits);
+  return Number.isFinite(value) ? value : null;
+};

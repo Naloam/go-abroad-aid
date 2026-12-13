@@ -12,14 +12,14 @@ import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Trash2, Plus, Save, Calculator } from "lucide-react";
 
-import { gpaScales, parseGpaPoints } from "@/lib/gpa-grade";
+import { gpaScales, parseGpaCredits, parseGpaPoints } from "@/lib/gpa-grade";
 
 interface Grade {
   id?: string;
   semester: string;
   courseName: string;
   courseCode: string;
-  credits: number;
+  credits: string;
   grade: string;
   courseType: string;
 }
@@ -34,11 +34,11 @@ const GpaCalculator = () => {
   const [loading, setLoading] = useState(false);
 
   // 计算GPA的函数
-  const calculateGPA = (gradesList: Array<Grade & { gpaPoints: number }>) => {
+  const calculateGPA = (gradesList: Array<{ parsedCredits: number; gpaPoints: number }>) => {
     if (gradesList.length === 0) return { totalCredits: 0, weightedGPA: 0, unweightedGPA: 0 };
     
-    const totalCredits = gradesList.reduce((sum, grade) => sum + grade.credits, 0);
-    const totalPoints = gradesList.reduce((sum, grade) => sum + (grade.gpaPoints * grade.credits), 0);
+    const totalCredits = gradesList.reduce((sum, grade) => sum + grade.parsedCredits, 0);
+    const totalPoints = gradesList.reduce((sum, grade) => sum + (grade.gpaPoints * grade.parsedCredits), 0);
     const weightedGPA = totalCredits > 0 ? totalPoints / totalCredits : 0;
     
     const unweightedPoints = gradesList.reduce((sum, grade) => sum + grade.gpaPoints, 0);
@@ -57,7 +57,7 @@ const GpaCalculator = () => {
       semester: "",
       courseName: "",
       courseCode: "",
-      credits: 0,
+      credits: "",
       grade: "",
       courseType: "regular"
     };
@@ -65,7 +65,7 @@ const GpaCalculator = () => {
   };
 
   // 更新成绩记录
-  const updateGrade = (index: number, field: keyof Grade, value: string | number) => {
+  const updateGrade = (index: number, field: keyof Grade, value: string) => {
     const updatedGrades = [...grades];
     updatedGrades[index] = { ...updatedGrades[index], [field]: value };
     
@@ -80,12 +80,15 @@ const GpaCalculator = () => {
   const evaluatedGrades = grades.map((grade) => ({
     ...grade,
     gpaPoints: parseGpaPoints(grade.grade, selectedScale),
+    parsedCredits: parseGpaCredits(grade.credits),
   }));
   const validGrades = evaluatedGrades.filter(
-    (grade): grade is Grade & { gpaPoints: number } => grade.gpaPoints !== null,
+    (grade): grade is Grade & { gpaPoints: number; parsedCredits: number } =>
+      grade.gpaPoints !== null && grade.parsedCredits !== null,
   );
-  const hasInvalidGrades = evaluatedGrades.length !== validGrades.length;
-  const stats = hasInvalidGrades ? null : calculateGPA(validGrades);
+  const hasInvalidGrades = evaluatedGrades.some((grade) => grade.gpaPoints === null);
+  const hasInvalidCredits = evaluatedGrades.some((grade) => grade.parsedCredits === null);
+  const stats = hasInvalidGrades || hasInvalidCredits ? null : calculateGPA(validGrades);
 
   // 保存成绩单到数据库
   const saveTranscript = async () => {
@@ -147,7 +150,7 @@ const GpaCalculator = () => {
         semester: grade.semester,
         course_name: grade.courseName,
         course_code: grade.courseCode,
-        credits: grade.credits,
+        credits: grade.parsedCredits,
         grade: grade.grade,
         gpa_points: grade.gpaPoints,
         course_type: grade.courseType
@@ -281,12 +284,19 @@ const GpaCalculator = () => {
                               <Input
                                 id={`credits-${index}`}
                                 type="number"
-                                step="0.5"
+                                step="any"
                                 min="0"
                                 placeholder="3"
-                                value={grade.credits || ''}
-                                onChange={(e) => updateGrade(index, 'credits', parseFloat(e.target.value) || 0)}
+                                aria-invalid={grade.credits !== "" && grade.parsedCredits === null}
+                                aria-describedby={grade.credits !== "" && grade.parsedCredits === null ? `credits-error-${index}` : undefined}
+                                value={grade.credits}
+                                onChange={(e) => updateGrade(index, 'credits', e.target.value)}
                               />
+                              {grade.credits !== "" && grade.parsedCredits === null && (
+                                <p id={`credits-error-${index}`} className="text-sm text-destructive">
+                                  学分必须是大于或等于 0 的数字。
+                                </p>
+                              )}
                             </div>
                             <div>
                               <Label htmlFor={`grade-${index}`}>成绩</Label>
@@ -361,7 +371,7 @@ const GpaCalculator = () => {
                   <div className="space-y-3">
                     <div className="flex justify-between">
                       <span className="text-sm text-muted-foreground">总学分</span>
-                      <span className="font-medium">{grades.reduce((sum, grade) => sum + grade.credits, 0)}</span>
+                      <span className="font-medium">{hasInvalidCredits ? "—" : evaluatedGrades.reduce((sum, grade) => sum + (grade.parsedCredits ?? 0), 0)}</span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-sm text-muted-foreground">非加权GPA</span>
@@ -380,10 +390,15 @@ const GpaCalculator = () => {
                       请补全成绩，并使用当前标准支持的格式，再计算或保存 GPA。
                     </p>
                   )}
+                  {hasInvalidCredits && (
+                    <p className="text-sm text-muted-foreground" role="status">
+                      请填写每门课的有效学分。零学分课程请填写 0。
+                    </p>
+                  )}
                   <Button
                     onClick={saveTranscript} 
                     className="w-full" 
-                    disabled={loading || grades.length === 0 || hasInvalidGrades}
+                    disabled={loading || grades.length === 0 || !stats}
                   >
                     <Save className="h-4 w-4 mr-2" />
                     {loading ? '保存中...' : '保存成绩单'}

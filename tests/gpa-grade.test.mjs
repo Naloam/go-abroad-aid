@@ -5,7 +5,7 @@ import { transformWithEsbuild } from "vite";
 
 const source = new URL("../src/lib/gpa-grade.ts", import.meta.url);
 const { code } = await transformWithEsbuild(await readFile(source, "utf8"), source.pathname);
-const { parseGpaPoints } = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
+const { parseGpaPoints, parseGpaCredits } = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
 const standard = "4.0标准制";
 const percentage = "百分制转4.0";
 
@@ -26,4 +26,13 @@ test("revalidates original letter grades under the selected scale", () => {
   assert.equal(parseGpaPoints("A-", percentage), null);
   assert.equal(parseGpaPoints("constructor", standard), null);
   assert.equal(parseGpaPoints("90", "unknown"), null);
+});
+
+test("credits distinguish explicit zero and fractions from missing or invalid values", () => {
+  for (const [value, credits] of [["0", 0], [" 0.0 ", 0], ["3", 3], [".5", 0.5], ["1.25", 1.25]]) {
+    assert.equal(parseGpaCredits(value), credits, value);
+  }
+  for (const value of ["", " ", "-1", "2abc", "NaN", "Infinity", "2e3", "0x10", "9".repeat(400)]) {
+    assert.equal(parseGpaCredits(value), null, value);
+  }
 });
