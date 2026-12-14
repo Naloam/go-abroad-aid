@@ -1,4 +1,4 @@
-import { calculateMatchScore, isFourPointGpa, type Preferences } from "@/lib/university-match";
+import { calculateMatchScore, compareMatchPriority, isFourPointGpa, type Preferences } from "@/lib/university-match";
 import { useState, useEffect } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
@@ -54,6 +54,7 @@ interface Program {
 interface MatchResult extends Program {
   matchScore: number;
   matchReason: string[];
+  hasRecordedConflict: boolean;
   warnings: string[];
 }
 
@@ -134,17 +135,17 @@ const UniversityMatch = () => {
     setLoading(true);
     
     const results: MatchResult[] = programs.map(program => {
-      const { score, reasons, warnings } = calculateMatchScore(program, preferences);
+      const { score, reasons, warnings, hasRecordedConflict } = calculateMatchScore(program, preferences);
       return {
         ...program,
         matchScore: score,
         matchReason: reasons,
+        hasRecordedConflict,
         warnings
       };
     });
 
-    // 按匹配度排序
-    results.sort((a, b) => b.matchScore - a.matchScore);
+    results.sort(compareMatchPriority);
     
     setMatchResults(results.slice(0, 20)); // 显示前20个结果
     setLoading(false);
@@ -336,7 +337,7 @@ const UniversityMatch = () => {
                   <div>
                     <h2 className="text-xl font-semibold">匹配结果</h2>
                     <p className="text-sm text-muted-foreground">
-                      偏好分不代表录取概率。GPA 仅在计分口径一致时可比较，学费与资助以学校当年的官方信息为准。
+                      记录学费超预算或最低 GPA 有差距的项目排在后面；缺失数据仍需核实。偏好分不代表录取概率。GPA 仅在计分口径一致时可比较，学费与资助以学校当年的官方信息为准。
                     </p>
                   </div>
 

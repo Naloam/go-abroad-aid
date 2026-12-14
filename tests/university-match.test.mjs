@@ -5,7 +5,7 @@ import { transformWithEsbuild } from "vite";
 
 const source = new URL("../src/lib/university-match.ts", import.meta.url);
 const { code } = await transformWithEsbuild(await readFile(source, "utf8"), source.pathname);
-const { calculateMatchScore } = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
+const { calculateMatchScore, compareMatchPriority } = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
 const prefs = {
   currentGpa: 3.5, degreeLevel: "master", budgetMin: 0, budgetMax: 5000,
   targetCountries: [], preferredFields: [],
@@ -44,4 +44,24 @@ test("zero tuition fits a zero budget; missing tuition and GPA figures are unkno
   const unknown = calculateMatchScore({ ...program, min_gpa: null, avg_gpa: null, tuition_usd: null }, prefs);
   assert.match(unknown.warnings.join(" "), /最低 GPA.*平均 GPA.*学费未录入/);
   assert.equal(unknown.score, 50);
+});
+
+
+test("recorded GPA or tuition conflicts sort behind other programs", () => {
+  const ranked = [
+    { id: "too-expensive", ...program, min_gpa: 3.3, scholarship_available: true },
+    { id: "below-minimum", ...program, tuition_usd: 4000 },
+    { id: "within-budget", ...program, min_gpa: 3.3, avg_gpa: 3.6, tuition_usd: 4000 },
+    { id: "needs-verification", ...program, min_gpa: null, avg_gpa: null, tuition_usd: null },
+  ].map((p) => {
+    const { score, hasRecordedConflict } = calculateMatchScore(p, prefs);
+    return { id: p.id, matchScore: score, hasRecordedConflict };
+  });
+
+  assert.ok(ranked[0].matchScore > ranked[2].matchScore);
+  assert.ok(ranked[1].matchScore > ranked[2].matchScore);
+  assert.equal(ranked[3].hasRecordedConflict, false);
+  assert.deepEqual(ranked.sort(compareMatchPriority).map((entry) => entry.id), [
+    "within-budget", "needs-verification", "below-minimum", "too-expensive",
+  ]);
 });

@@ -26,6 +26,7 @@ export function calculateMatchScore(program: MatchProgram, prefs: Preferences) {
   const reasons: string[] = [];
 
   const warnings: string[] = [];
+  let hasRecordedConflict = false;
   const { currentGpa } = prefs;
   if (!isFourPointGpa(currentGpa)) {
     warnings.push("GPA 未填写或不是 4.0 制，无法比较");
@@ -33,6 +34,7 @@ export function calculateMatchScore(program: MatchProgram, prefs: Preferences) {
     if (!isFourPointGpa(program.min_gpa)) {
       warnings.push("项目最低 GPA 或计分口径待核实");
     } else if (currentGpa < program.min_gpa) {
+      hasRecordedConflict = true;
       warnings.push("若计分口径一致，低于记录的最低 GPA");
     }
     if (isFourPointGpa(program.avg_gpa)) {
@@ -70,6 +72,7 @@ export function calculateMatchScore(program: MatchProgram, prefs: Preferences) {
   if (program.tuition_usd == null || !Number.isFinite(program.tuition_usd) || program.tuition_usd < 0) {
     warnings.push("学费未录入或待核实");
   } else if (program.tuition_usd > prefs.budgetMax) {
+    hasRecordedConflict = true;
     warnings.push("未扣资助的学费超过预算上限");
   } else if (program.tuition_usd >= prefs.budgetMin) {
     score += 10;
@@ -92,5 +95,12 @@ export function calculateMatchScore(program: MatchProgram, prefs: Preferences) {
     reasons.push(`世界知名大学`);
   }
 
-  return { score, reasons, warnings };
+  return { score, reasons, warnings, hasRecordedConflict };
+}
+
+
+type MatchPriority = { matchScore: number; hasRecordedConflict: boolean };
+
+export function compareMatchPriority(a: MatchPriority, b: MatchPriority): number {
+  return Number(a.hasRecordedConflict) - Number(b.hasRecordedConflict) || b.matchScore - a.matchScore;
 }
