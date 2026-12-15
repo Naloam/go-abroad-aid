@@ -1,4 +1,4 @@
-import { calculateMatchScore, compareMatchPriority, isFourPointGpa, type Preferences } from "@/lib/university-match";
+import { calculateMatchScore, compareMatchPriority, isFourPointGpa, parseTuitionBudget, type Preferences } from "@/lib/university-match";
 import { useState, useEffect } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
@@ -61,14 +61,13 @@ interface MatchResult extends Program {
 const UniversityMatch = () => {
   const { user } = useAuth();
   const { toast } = useToast();
-  const [preferences, setPreferences] = useState<Preferences>({
+  const [preferences, setPreferences] = useState<Omit<Preferences, "budgetMin" | "budgetMax">>({
     targetCountries: [],
     degreeLevel: 'master',
-    budgetMin: 0,
-    budgetMax: 100000,
     preferredFields: [],
     currentGpa: null
   });
+  const [budget, setBudget] = useState({ min: "", max: "" });
   const [programs, setPrograms] = useState<Program[]>([]);
   const [matchResults, setMatchResults] = useState<MatchResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -132,10 +131,20 @@ const UniversityMatch = () => {
   };
 
   const searchMatches = () => {
+    const tuitionBudget = parseTuitionBudget(budget.min, budget.max);
+    if (!tuitionBudget) {
+      toast({
+        variant: "destructive",
+        title: "请检查学费预算",
+        description: "预算不能为负数，最低预算不能超过最高预算。",
+      });
+      return;
+    }
+
     setLoading(true);
     
     const results: MatchResult[] = programs.map(program => {
-      const { score, reasons, warnings, hasRecordedConflict } = calculateMatchScore(program, preferences);
+      const { score, reasons, warnings, hasRecordedConflict } = calculateMatchScore(program, { ...preferences, ...tuitionBudget });
       return {
         ...program,
         matchScore: score,
@@ -289,11 +298,9 @@ const UniversityMatch = () => {
                           type="number"
                           min="0"
                           placeholder="0"
-                          value={preferences.budgetMin || ''}
-                          onChange={(e) => setPreferences(prev => ({ 
-                            ...prev, 
-                            budgetMin: parseInt(e.target.value) || 0 
-                          }))}
+                          step="any"
+                          value={budget.min}
+                          onChange={(e) => setBudget({ ...budget, min: e.target.value })}
                         />
                       </div>
                       <div>
@@ -303,11 +310,9 @@ const UniversityMatch = () => {
                           type="number"
                           min="0"
                           placeholder="100000"
-                          value={preferences.budgetMax}
-                          onChange={(e) => setPreferences(prev => ({ 
-                            ...prev, 
-                            budgetMax: e.target.value === "" ? 100000 : Math.max(0, Number(e.target.value))
-                          }))}
+                          step="any"
+                          value={budget.max}
+                          onChange={(e) => setBudget({ ...budget, max: e.target.value })}
                         />
                       </div>
                     </div>

@@ -5,7 +5,7 @@ import { transformWithEsbuild } from "vite";
 
 const source = new URL("../src/lib/university-match.ts", import.meta.url);
 const { code } = await transformWithEsbuild(await readFile(source, "utf8"), source.pathname);
-const { calculateMatchScore, compareMatchPriority } = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
+const { calculateMatchScore, compareMatchPriority, parseTuitionBudget } = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
 const prefs = {
   currentGpa: 3.5, degreeLevel: "master", budgetMin: 0, budgetMax: 5000,
   targetCountries: [], preferredFields: [],
@@ -64,4 +64,17 @@ test("recorded GPA or tuition conflicts sort behind other programs", () => {
   assert.deepEqual(ranked.sort(compareMatchPriority).map((entry) => entry.id), [
     "within-budget", "needs-verification", "below-minimum", "too-expensive",
   ]);
+});
+
+test("empty tuition budget uses defaults without overriding explicit zero", () => {
+  assert.deepEqual(parseTuitionBudget("", ""), { budgetMin: 0, budgetMax: 100000 });
+  assert.deepEqual(parseTuitionBudget("", "0"), { budgetMin: 0, budgetMax: 0 });
+  assert.deepEqual(parseTuitionBudget("5000.25", "5000.75"), { budgetMin: 5000.25, budgetMax: 5000.75 });
+});
+
+test("invalid or reversed tuition budgets are rejected", () => {
+  assert.equal(parseTuitionBudget("8000", "4000"), null);
+  assert.equal(parseTuitionBudget("-1", "4000"), null);
+  assert.equal(parseTuitionBudget("", "-1"), null);
+  assert.equal(parseTuitionBudget("", "Infinity"), null);
 });

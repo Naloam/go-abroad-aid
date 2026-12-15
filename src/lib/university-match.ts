@@ -7,6 +7,15 @@ export interface Preferences {
   currentGpa: number | null;
 }
 
+export function parseTuitionBudget(min: string, max: string): Pick<Preferences, "budgetMin" | "budgetMax"> | null {
+  const budgetMin = min.trim() === "" ? 0 : Number(min);
+  const budgetMax = max.trim() === "" ? 100000 : Number(max);
+  if (!Number.isFinite(budgetMin) || !Number.isFinite(budgetMax) || budgetMin < 0 || budgetMax < budgetMin) {
+    return null;
+  }
+  return { budgetMin, budgetMax };
+}
+
 interface MatchProgram {
   avg_gpa: number | null;
   min_gpa: number | null;
