@@ -25,7 +25,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { Header } from "@/components/Header";
-import { getDraftReferenceSources, readDraftTexts, type DraftReferenceSource, type DraftTexts } from "@/lib/application-draft";
+import { buildDocumentPrompt, getDraftReferenceSources, readDraftTexts, type DraftReferenceSource, type DraftTexts } from "@/lib/application-draft";
 
 interface GeneratedSection {
   text: string;
@@ -139,11 +139,11 @@ const DocumentGenerator = () => {
         transcripts: transcriptsData.data,
       });
 
-      const prompt = buildPrompt(type, {
+      const prompt = buildDocumentPrompt(type, {
         profile: profileData.data,
         transcripts: transcriptsData.data,
         preferences: preferencesData.data
-      });
+      }, { personal_statement: personalDescription, resume: resumeDescription, research_plan: researchDescription }[type]);
 
       const { data, error } = await supabase.functions.invoke('generate-document', {
         body: { 
@@ -196,71 +196,6 @@ const DocumentGenerator = () => {
     } finally {
       setGenerating(false);
     }
-  };
-
-  const buildPrompt = (type: string, userData: any) => {
-    const { profile, transcripts, preferences } = userData;
-    
-    // 获取对应的用户描述
-    let userDescription = "";
-    if (type === 'personal_statement') {
-      userDescription = personalDescription;
-    } else if (type === 'resume') {
-      userDescription = resumeDescription;
-    } else if (type === 'research_plan') {
-      userDescription = researchDescription;
-    }
-    
-    let basePrompt = "";
-    if (type === 'personal_statement') {
-      basePrompt = `请为一位中国学生生成个人陈述(Personal Statement)。
-
-学生信息：
-- 姓名：${profile?.full_name || '未设置'}
-- 专业：${profile?.major || '未设置'}
-- 目标学位：${profile?.target_degree || '未设置'}
-- 目标国家：${preferences?.target_countries?.join(', ') || '未设置'}
-- 目标专业：${preferences?.preferred_fields?.join(', ') || '未设置'}
-- GPA：${transcripts?.[0]?.weighted_gpa || '未设置'}
-
-${userDescription ? `学生自述：\n${userDescription}\n` : ''}
-
-要求：
-1. 内容要具体、有说服力，突出学术背景和研究兴趣
-2. 语言要流畅、专业，符合英文学术写作规范
-3. 突出学生的优势和潜力，展现个人特色
-4. 字数控制在800-1000字
-5. 结构清晰：开头引入、学术背景、研究兴趣、选择理由、未来规划、结尾总结
-${userDescription ? '6. 请根据学生自述的内容进行个性化撰写' : ''}`;
-    } else if (type === 'resume') {
-      basePrompt = `请为一位中国学生生成英文简历(Resume/CV)。
-
-学生信息同上。
-
-${userDescription ? `学生自述：\n${userDescription}\n` : ''}
-
-要求：
-1. 使用专业的简历格式
-2. 包含：联系信息、教育背景、研究经历、项目经历、技能、获奖等部分
-3. 突出学术成就和研究能力
-4. 适合${profile?.target_degree || '研究生'}申请使用
-${userDescription ? '5. 请根据学生自述的经历和技能进行个性化撰写' : ''}`;
-    } else if (type === 'research_plan') {
-      basePrompt = `请为一位中国学生生成研究计划(Research Plan)。
-
-学生信息同上。
-
-${userDescription ? `学生自述：\n${userDescription}\n` : ''}
-
-要求：
-1. 包含研究背景、研究问题、研究方法、预期成果等部分
-2. 体现学术水平和研究思维
-3. 与申请专业高度相关
-4. 字数控制在1000-1500字
-${userDescription ? '5. 请根据学生自述的研究兴趣和想法进行个性化撰写' : ''}`;
-    }
-    
-    return basePrompt;
   };
 
   const persistDraft = async (id: string, draft: DraftTexts) => {
