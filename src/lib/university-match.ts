@@ -67,6 +67,9 @@ export function calculateMatchScore(program: MatchProgram, prefs: Preferences) {
   if (program.degree_level === prefs.degreeLevel) {
     score += 15;
     reasons.push(`学位层次匹配`);
+  } else {
+    hasRecordedConflict = true;
+    warnings.push("学位层次与申请偏好不符");
   }
 
   // 专业领域匹配 (10分)

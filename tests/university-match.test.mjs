@@ -78,3 +78,16 @@ test("invalid or reversed tuition budgets are rejected", () => {
   assert.equal(parseTuitionBudget("", "-1"), null);
   assert.equal(parseTuitionBudget("", "Infinity"), null);
 });
+
+test("programs at the requested degree level rank ahead of higher-scoring mismatches", () => {
+  const mismatched = calculateMatchScore({ ...program, degree_level: "phd", min_gpa: 3.0, tuition_usd: 4000 }, prefs);
+  const requested = calculateMatchScore({ ...program, degree_level: "master", min_gpa: 3.0, avg_gpa: 4.0, tuition_usd: 4000 }, prefs);
+  assert.ok(mismatched.score > requested.score);
+  assert.equal(mismatched.hasRecordedConflict, true);
+  assert.match(mismatched.warnings.join(" "), /学位层次与申请偏好不符/);
+  assert.equal(requested.hasRecordedConflict, false);
+  assert.deepEqual([
+    { id: "phd", matchScore: mismatched.score, hasRecordedConflict: mismatched.hasRecordedConflict },
+    { id: "master", matchScore: requested.score, hasRecordedConflict: requested.hasRecordedConflict },
+  ].sort(compareMatchPriority).map((entry) => entry.id), ["master", "phd"]);
+});
