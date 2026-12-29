@@ -7,7 +7,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import { Progress } from "@/components/ui/progress";
 import { 
   FileText, 
   Download, 
@@ -17,31 +16,21 @@ import {
   RefreshCw,
   Lightbulb,
   CheckCircle,
-  AlertCircle,
   User,
   FileCheck,
   History,
-  Plus,
-  ArrowRight
+  Plus
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { Header } from "@/components/Header";
-import { readDraftTexts, type DraftTexts } from "@/lib/application-draft";
-
-interface DocumentSource {
-  id: string;
-  type: 'grade' | 'experience' | 'profile' | 'preference';
-  content: string;
-  confidence: number;
-}
+import { getDraftReferenceSources, readDraftTexts, type DraftReferenceSource, type DraftTexts } from "@/lib/application-draft";
 
 interface GeneratedSection {
   text: string;
-  sources: DocumentSource[];
+  sources: DraftReferenceSource[];
   suggestions: string[];
-  score: number;
 }
 
 interface ApplicationData extends Partial<DraftTexts> {
@@ -70,24 +59,21 @@ const DocumentGenerator = () => {
   const [resumeDescription, setResumeDescription] = useState("");
   const [researchDescription, setResearchDescription] = useState("");
   
-  // 文档内容和来源追溯
+  // 文档内容和参考资料
   const [personalStatement, setPersonalStatement] = useState<GeneratedSection>({
     text: "",
     sources: [],
-    suggestions: [],
-    score: 0
+    suggestions: []
   });
   const [resume, setResume] = useState<GeneratedSection>({
     text: "",
     sources: [],
-    suggestions: [],
-    score: 0
+    suggestions: []
   });
   const [researchPlan, setResearchPlan] = useState<GeneratedSection>({
     text: "",
     sources: [],
-    suggestions: [],
-    score: 0
+    suggestions: []
   });
 
   useEffect(() => {
@@ -123,9 +109,9 @@ const DocumentGenerator = () => {
   const selectApplication = (app: ApplicationData) => {
     const draft = readDraftTexts(app);
     setCurrentApp(app);
-    setPersonalStatement({ text: draft.personal_statement, sources: [], suggestions: [], score: 0 });
-    setResume({ text: draft.resume_content, sources: [], suggestions: [], score: 0 });
-    setResearchPlan({ text: draft.research_plan, sources: [], suggestions: [], score: 0 });
+    setPersonalStatement({ text: draft.personal_statement, sources: [], suggestions: [] });
+    setResume({ text: draft.resume_content, sources: [], suggestions: [] });
+    setResearchPlan({ text: draft.research_plan, sources: [], suggestions: [] });
     setPersonalDescription("");
     setResumeDescription("");
     setResearchDescription("");
@@ -148,10 +134,9 @@ const DocumentGenerator = () => {
         supabase.from('user_preferences').select('*').eq('user_id', user?.id).single()
       ]);
 
-      const sources = extractSources({ 
-        profile: profileData.data, 
-        transcripts: transcriptsData.data, 
-        preferences: preferencesData.data 
+      const sources = getDraftReferenceSources({
+        profile: profileData.data,
+        transcripts: transcriptsData.data,
       });
 
       const prompt = buildPrompt(type, {
@@ -171,42 +156,16 @@ const DocumentGenerator = () => {
 
       if (error) throw error;
 
-      // 模拟来源追溯和评分数据（实际项目中应从AI服务返回）
-      const mockSources: DocumentSource[] = [
-        {
-          id: 'profile_gpa',
-          type: 'grade',
-          content: `GPA: ${transcriptsData.data?.[0]?.weighted_gpa || 'N/A'}`,
-          confidence: 0.95
-        },
-        {
-          id: 'profile_major',
-          type: 'profile',
-          content: `专业: ${profileData.data?.major || 'N/A'}`,
-          confidence: 0.9
-        },
-        {
-          id: 'target_degree',
-          type: 'preference',
-          content: `目标学位: ${profileData.data?.target_degree || 'N/A'}`,
-          confidence: 0.85
-        }
-      ];
-
-      const mockSuggestions = [
-        "考虑添加更多具体的研究经历细节",
-        "可以强调与目标专业的相关性",
-        "建议增加对未来职业规划的描述"
-      ];
-
-      const mockScore = Math.floor(Math.random() * 20) + 80; // 80-100分
-
-      // 更新对应的文档状态
+      // The service returns document text, not evidence links or quality scores.
+      // These are general manual-review prompts, not model assessments.
       const updatedSection: GeneratedSection = {
         text: data.content || data,
-        sources: mockSources,
-        suggestions: mockSuggestions,
-        score: mockScore
+        sources,
+        suggestions: [
+          "核对每项经历、奖项和研究贡献是否真实准确",
+          "检查与目标项目的相关性及格式要求",
+          "确认所有成绩、日期、姓名和机构名称",
+        ],
       };
 
       if (type === 'personal_statement') {
@@ -225,7 +184,7 @@ const DocumentGenerator = () => {
 
       toast({
         title: "文档生成成功",
-        description: "AI已为您生成高质量的申请文档，请查看来源追溯和改进建议",
+        description: "已生成文书草稿，请人工核对内容、参考资料和申请要求",
       });
     } catch (error: any) {
       console.error('生成文档失败:', error);
@@ -304,32 +263,6 @@ ${userDescription ? '5. 请根据学生自述的研究兴趣和想法进行个�
     return basePrompt;
   };
 
-  const extractSources = (userData: any) => {
-    const sources: DocumentSource[] = [];
-    
-    if (userData.profile) {
-      sources.push({
-        id: 'profile',
-        type: 'profile',
-        content: `姓名: ${userData.profile.full_name}, 专业: ${userData.profile.major}`,
-        confidence: 0.9
-      });
-    }
-    
-    if (userData.transcripts && userData.transcripts.length > 0) {
-      userData.transcripts.forEach((transcript: any, index: number) => {
-        sources.push({
-          id: `transcript_${index}`,
-          type: 'grade',
-          content: `GPA: ${transcript.weighted_gpa || transcript.unweighted_gpa}`,
-          confidence: 0.8
-        });
-      });
-    }
-    
-    return sources;
-  };
-
   const persistDraft = async (id: string, draft: DraftTexts) => {
     const persisted = { ...draft, updated_at: new Date().toISOString() };
     const { error } = await supabase.from("applications").update(persisted).eq("id", id);
@@ -395,35 +328,24 @@ ${userDescription ? '5. 请根据学生自述的研究兴趣和想法进行个�
       <div className="space-y-4">
         <h3 className="font-semibold text-sm flex items-center gap-2">
           <FileCheck className="h-4 w-4" />
-          来源证据
+          参考资料（待人工核对）
         </h3>
         {currentSection.sources.length === 0 ? (
           <div className="text-center py-8 text-muted-foreground">
             <FileText className="h-8 w-8 mx-auto mb-2 opacity-50" />
             <p className="text-sm">暂无来源信息</p>
-            <p className="text-xs">生成文档后将显示来源追溯</p>
+            <p className="text-xs">当前没有可显示的参考资料；生成结果不代表事实已核实</p>
           </div>
         ) : (
           currentSection.sources.map((source) => (
-            <Card key={source.id} className="p-3 bg-muted/30 hover:bg-muted/50 transition-colors cursor-pointer">
+            <Card key={source.id} className="p-3 bg-muted/30">
               <div className="flex items-start justify-between mb-2">
                 <Badge variant="outline" className="text-xs">
-                  {source.type === 'profile' ? '个人信息' :
-                   source.type === 'grade' ? '成绩信息' :
-                   source.type === 'experience' ? '经历' : '偏好设置'}
+                  {source.type === 'profile' ? '个人信息' : '成绩信息'}
                 </Badge>
-                <div className="flex items-center gap-1">
-                  <CheckCircle className="h-3 w-3 text-green-500" />
-                  <span className="text-xs text-muted-foreground">
-                    {Math.round(source.confidence * 100)}%
-                  </span>
-                </div>
+                <span className="text-xs text-muted-foreground">未核实引用</span>
               </div>
               <p className="text-xs text-muted-foreground">{source.content}</p>
-              <Button variant="ghost" size="sm" className="w-full mt-2 h-6 text-xs">
-                <ArrowRight className="h-3 w-3 mr-1" />
-                跳转到原始输入
-              </Button>
             </Card>
           ))
         )}
@@ -439,13 +361,13 @@ ${userDescription ? '5. 请根据学生自述的研究兴趣和想法进行个�
       <div className="space-y-4">
         <h3 className="font-semibold text-sm flex items-center gap-2">
           <Lightbulb className="h-4 w-4" />
-          改写建议
+          通用自查建议
         </h3>
         {currentSection.suggestions.length === 0 ? (
           <div className="text-center py-8 text-muted-foreground">
             <Lightbulb className="h-8 w-8 mx-auto mb-2 opacity-50" />
-            <p className="text-sm">暂无改写建议</p>
-            <p className="text-xs">生成文档后将提供优化建议</p>
+            <p className="text-sm">暂无通用自查建议</p>
+            <p className="text-xs">生成后将提供通用自查提示，不代表自动评审</p>
           </div>
         ) : (
           <div className="space-y-3">
@@ -455,144 +377,28 @@ ${userDescription ? '5. 请根据学生自述的研究兴趣和想法进行个�
                   <Lightbulb className="h-4 w-4 text-blue-500 mt-0.5 flex-shrink-0" />
                   <div className="flex-1">
                     <p className="text-sm">{suggestion}</p>
-                    <div className="flex gap-2 mt-2">
-                      <Button variant="outline" size="sm" className="h-6 text-xs">
-                        应用建议
-                      </Button>
-                      <Button variant="ghost" size="sm" className="h-6 text-xs">
-                        忽略
-                      </Button>
-                    </div>
                   </div>
                 </div>
               </Card>
             ))}
-            
-            <Separator />
-            
-            <div>
-              <h4 className="text-sm font-medium mb-2">风格变体</h4>
-              <div className="space-y-2">
-                <Button variant="outline" size="sm" className="w-full justify-start text-xs">
-                  学术型风格 - 突出研究能力
-                </Button>
-                <Button variant="outline" size="sm" className="w-full justify-start text-xs">
-                  叙事型风格 - 强调个人故事
-                </Button>
-                <Button variant="outline" size="sm" className="w-full justify-start text-xs">
-                  职业型风格 - 注重实践应用
-                </Button>
-              </div>
-            </div>
           </div>
         )}
       </div>
     );
   };
 
-  const renderScorePanel = () => {
-    const currentSection = activeTab === 'personal_statement' ? personalStatement :
-                          activeTab === 'resume' ? resume : researchPlan;
-    
-    const scores = {
-      coverage: Math.round(currentSection.score * 0.9) || 0,
-      fluency: Math.round(currentSection.score * 0.95) || 0,
-      uniqueness: Math.round(currentSection.score * 0.85) || 0,
-      coherence: Math.round(currentSection.score * 0.88) || 0
-    };
-    
-    return (
-      <div className="space-y-4">
-        <h3 className="font-semibold text-sm flex items-center gap-2">
-          <CheckCircle className="h-4 w-4" />
-          质量评分
-        </h3>
-        
-        {currentSection.score === 0 ? (
-          <div className="text-center py-8 text-muted-foreground">
-            <CheckCircle className="h-8 w-8 mx-auto mb-2 opacity-50" />
-            <p className="text-sm">暂无评分</p>
-            <p className="text-xs">生成文档后将显示质量评分</p>
-          </div>
-        ) : (
-          <>
-            <div className="space-y-3">
-              <div>
-                <div className="flex justify-between text-sm mb-1">
-                  <span>关键点覆盖</span>
-                  <span>{scores.coverage}%</span>
-                </div>
-                <Progress value={scores.coverage} className="h-2" />
-              </div>
-              
-              <div>
-                <div className="flex justify-between text-sm mb-1">
-                  <span>语言流畅度</span>
-                  <span>{scores.fluency}%</span>
-                </div>
-                <Progress value={scores.fluency} className="h-2" />
-              </div>
-              
-              <div>
-                <div className="flex justify-between text-sm mb-1">
-                  <span>内容独特性</span>
-                  <span>{scores.uniqueness}%</span>
-                </div>
-                <Progress value={scores.uniqueness} className="h-2" />
-              </div>
-              
-              <div>
-                <div className="flex justify-between text-sm mb-1">
-                  <span>逻辑连贯性</span>
-                  <span>{scores.coherence}%</span>
-                </div>
-                <Progress value={scores.coherence} className="h-2" />
-              </div>
-            </div>
-            
-            <Separator />
-            
-            <div className="bg-muted/30 rounded-lg p-3">
-              <div className="flex items-center gap-2 mb-2">
-                <CheckCircle className="h-4 w-4 text-green-500" />
-                <span className="font-medium text-sm">总体评分</span>
-              </div>
-              <div className="text-2xl font-bold text-green-600">
-                {Math.round(currentSection.score)}%
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                {currentSection.score >= 90 ? '卓越' :
-                 currentSection.score >= 80 ? '优秀' : 
-                 currentSection.score >= 70 ? '良好' : 
-                 currentSection.score >= 60 ? '合格' : '需要改进'}
-              </p>
-            </div>
-            
-            <div className="space-y-2">
-              <h4 className="text-sm font-medium">问题检测</h4>
-              {currentSection.score >= 85 ? (
-                <div className="flex items-center gap-2 text-green-600 text-sm">
-                  <CheckCircle className="h-4 w-4" />
-                  未发现明显问题
-                </div>
-              ) : (
-                <>
-                  <div className="flex items-center gap-2 text-yellow-600 text-sm">
-                    <AlertCircle className="h-4 w-4" />
-                    部分句子可以更简洁
-                  </div>
-                  <div className="flex items-center gap-2 text-yellow-600 text-sm">
-                    <AlertCircle className="h-4 w-4" />
-                    建议增加更多具体例子
-                  </div>
-                </>
-              )}
-            </div>
-          </>
-        )}
+  const renderScorePanel = () => (
+    <div className="space-y-4">
+      <h3 className="font-semibold text-sm flex items-center gap-2">
+        <CheckCircle className="h-4 w-4" />
+        质量核对
+      </h3>
+      <div className="text-center py-8 text-muted-foreground">
+        <p className="text-sm">暂无自动质量评分</p>
+        <p className="text-xs mt-2">生成接口仅提供文书草稿，未评估覆盖率、流畅度、独特性或连贯性。请依据目标项目要求人工核对。</p>
       </div>
-    );
-  };
+    </div>
+  );
 
   if (loading) {
     return (
@@ -619,7 +425,7 @@ ${userDescription ? '5. 请根据学生自述的研究兴趣和想法进行个�
               我的申请包
             </h1>
             <p className="text-muted-foreground">
-              智能生成与编辑您的留学申请材料，支持来源追溯和质量评估
+              生成与编辑留学申请草稿，提供参考资料和人工核对提示
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -687,15 +493,15 @@ ${userDescription ? '5. 请根据学生自述的研究兴趣和想法进行个�
                   <div className="grid grid-cols-3 gap-4 text-xs">
                     <div className="flex items-center gap-2">
                       <FileCheck className="h-3 w-3 text-blue-500" />
-                      <span>来源追溯</span>
+                      <span>参考资料</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <Lightbulb className="h-3 w-3 text-yellow-500" />
-                      <span>改写建议</span>
+                      <span>通用自查建议</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <CheckCircle className="h-3 w-3 text-green-500" />
-                      <span>质量评分</span>
+                      <span>质量核对</span>
                     </div>
                   </div>
                 </div>
@@ -861,7 +667,7 @@ ${userDescription ? '5. 请根据学生自述的研究兴趣和想法进行个�
                   <TabsList className="grid w-full grid-cols-3">
                     <TabsTrigger value="sources" className="text-xs">来源</TabsTrigger>
                     <TabsTrigger value="suggestions" className="text-xs">建议</TabsTrigger>
-                    <TabsTrigger value="score" className="text-xs">评分</TabsTrigger>
+                    <TabsTrigger value="score" className="text-xs">核对</TabsTrigger>
                   </TabsList>
                   
                   <TabsContent value="sources" className="mt-4">
@@ -914,9 +720,9 @@ ${userDescription ? '5. 请根据学生自述的研究兴趣和想法进行个�
             <div>
               <h3 className="font-semibold text-sm mb-1">使用技巧</h3>
               <ul className="text-sm text-muted-foreground space-y-1">
-                <li>• 点击右侧面板的"来源"查看每句话的数据依据，提升可信度</li>
-                <li>• 使用"改写建议"获得不同风格的表达，让文书更加个性化</li>
-                <li>• 关注"质量评分"的各项指标，针对性提升文书质量</li>
+                <li>• 右侧"来源"展示供人工核对的参考资料，不代表逐句引用已核实</li>
+                <li>• 使用"通用自查建议"检查事实和申请要求</li>
+                <li>• 目前未提供自动质量评分，请人工检查文书</li>
                 <li>• 记住随时保存您的修改，避免丢失重要内容</li>
               </ul>
             </div>
