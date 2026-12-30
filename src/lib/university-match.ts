@@ -30,6 +30,13 @@ export function isFourPointGpa(gpa: number | null): gpa is number {
   return typeof gpa === "number" && Number.isFinite(gpa) && gpa >= 0 && gpa <= 4;
 }
 
+// Legacy records with zero or unknown total credits cannot establish weighted GPA.
+export function readTranscriptGpa(data: { weighted_gpa: number | null; total_credits: number | null; gpa_scale: string | null }): number | null {
+  return ["4.0", "4.0标准制", "百分制转4.0"].includes(data.gpa_scale ?? "") &&
+    typeof data.total_credits === "number" && Number.isFinite(data.total_credits) && data.total_credits > 0 &&
+    isFourPointGpa(data.weighted_gpa) ? data.weighted_gpa : null;
+}
+
 export function calculateMatchScore(program: MatchProgram, prefs: Preferences) {
   let score = 0;
   const reasons: string[] = [];

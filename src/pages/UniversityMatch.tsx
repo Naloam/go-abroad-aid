@@ -1,4 +1,4 @@
-import { calculateMatchScore, compareMatchPriority, isFourPointGpa, parseTuitionBudget, type Preferences } from "@/lib/university-match";
+import { calculateMatchScore, compareMatchPriority, readTranscriptGpa, parseTuitionBudget, type Preferences } from "@/lib/university-match";
 import { useState, useEffect } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
@@ -92,15 +92,14 @@ const UniversityMatch = () => {
     try {
       const { data, error } = await supabase
         .from('transcripts')
-        .select('weighted_gpa, gpa_scale')
+        .select('weighted_gpa, total_credits, gpa_scale')
         .eq('user_id', user.id)
         .order('created_at', { ascending: false })
         .limit(1)
         .single();
 
       if (data && !error) {
-        const derivedGpa = ["4.0", "4.0标准制", "百分制转4.0"].includes(data.gpa_scale ?? "") &&
-          isFourPointGpa(data.weighted_gpa) ? data.weighted_gpa : null;
+        const derivedGpa = readTranscriptGpa(data);
         setUserGpa(derivedGpa);
         setPreferences(prev => ({ ...prev, currentGpa: prev.currentGpa ?? derivedGpa }));
       }

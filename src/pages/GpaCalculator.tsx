@@ -12,7 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Trash2, Plus, Save, Calculator } from "lucide-react";
 
-import { gpaScales, parseGpaCredits, parseGpaPoints } from "@/lib/gpa-grade";
+import { calculateGpaStats, gpaScales, parseGpaCredits, parseGpaPoints } from "@/lib/gpa-grade";
 
 interface Grade {
   id?: string;
@@ -32,24 +32,6 @@ const GpaCalculator = () => {
   const [grades, setGrades] = useState<Grade[]>([]);
   const [currentTranscriptId, setCurrentTranscriptId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-
-  // 计算GPA的函数
-  const calculateGPA = (gradesList: Array<{ parsedCredits: number; gpaPoints: number }>) => {
-    if (gradesList.length === 0) return { totalCredits: 0, weightedGPA: 0, unweightedGPA: 0 };
-    
-    const totalCredits = gradesList.reduce((sum, grade) => sum + grade.parsedCredits, 0);
-    const totalPoints = gradesList.reduce((sum, grade) => sum + (grade.gpaPoints * grade.parsedCredits), 0);
-    const weightedGPA = totalCredits > 0 ? totalPoints / totalCredits : 0;
-    
-    const unweightedPoints = gradesList.reduce((sum, grade) => sum + grade.gpaPoints, 0);
-    const unweightedGPA = gradesList.length > 0 ? unweightedPoints / gradesList.length : 0;
-    
-    return {
-      totalCredits,
-      weightedGPA: Number(weightedGPA.toFixed(2)),
-      unweightedGPA: Number(unweightedGPA.toFixed(2))
-    };
-  };
 
   // 添加新的成绩记录
   const addGrade = () => {
@@ -88,7 +70,7 @@ const GpaCalculator = () => {
   );
   const hasInvalidGrades = evaluatedGrades.some((grade) => grade.gpaPoints === null);
   const hasInvalidCredits = evaluatedGrades.some((grade) => grade.parsedCredits === null);
-  const stats = hasInvalidGrades || hasInvalidCredits ? null : calculateGPA(validGrades);
+  const stats = hasInvalidGrades || hasInvalidCredits ? null : calculateGpaStats(validGrades);
 
   // 保存成绩单到数据库
   const saveTranscript = async () => {
@@ -361,7 +343,7 @@ const GpaCalculator = () => {
                 <CardContent className="space-y-4">
                   <div className="text-center">
                     <div className="text-3xl font-bold text-primary mb-2">
-                      {stats?.weightedGPA.toFixed(2) ?? "—"}
+                      {stats?.weightedGPA?.toFixed(2) ?? "—"}
                     </div>
                     <Badge variant="secondary">加权GPA</Badge>
                   </div>
@@ -371,11 +353,11 @@ const GpaCalculator = () => {
                   <div className="space-y-3">
                     <div className="flex justify-between">
                       <span className="text-sm text-muted-foreground">总学分</span>
-                      <span className="font-medium">{hasInvalidCredits ? "—" : evaluatedGrades.reduce((sum, grade) => sum + (grade.parsedCredits ?? 0), 0)}</span>
+                      <span className="font-medium">{stats?.totalCredits ?? "—"}</span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-sm text-muted-foreground">非加权GPA</span>
-                      <span className="font-medium">{stats?.unweightedGPA.toFixed(2) ?? "—"}</span>
+                      <span className="font-medium">{stats?.unweightedGPA?.toFixed(2) ?? "—"}</span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-sm text-muted-foreground">课程数量</span>
@@ -393,6 +375,16 @@ const GpaCalculator = () => {
                   {hasInvalidCredits && (
                     <p className="text-sm text-muted-foreground" role="status">
                       请填写每门课的有效学分。零学分课程请填写 0。
+                    </p>
+                  )}
+                  {stats?.totalCredits === 0 && validGrades.length > 0 && (
+                    <p className="text-sm text-muted-foreground" role="status">
+                      总学分为 0，无法计算加权 GPA；非加权 GPA 仍可保存。
+                    </p>
+                  )}
+                  {!stats && !hasInvalidGrades && !hasInvalidCredits && (
+                    <p className="text-sm text-muted-foreground" role="status">
+                      学分总和超出可计算范围。
                     </p>
                   )}
                   <Button

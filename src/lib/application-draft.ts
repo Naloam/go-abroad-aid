@@ -20,11 +20,32 @@ export interface DraftReferenceSource {
   content: string;
 }
 
+interface TranscriptGpa {
+  weighted_gpa?: number | null;
+  unweighted_gpa?: number | null;
+  total_credits?: number | null;
+}
+
+function describeGpa(transcript: TranscriptGpa | undefined, separator: string): string | null {
+  const credits = transcript?.total_credits;
+  const weighted = transcript?.weighted_gpa;
+  const unweighted = transcript?.unweighted_gpa;
+  const valid = (gpa: number | null | undefined): gpa is number =>
+    typeof gpa === "number" && Number.isFinite(gpa) && gpa >= 0 && gpa <= 4;
+  if (typeof credits === "number" && Number.isFinite(credits) && credits > 0 && valid(weighted)) {
+    return `GPA${separator}${weighted}`;
+  }
+  if (valid(unweighted)) {
+    return `非加权 GPA${separator}${unweighted}（加权 GPA 不可用）`;
+  }
+  return null;
+}
+
 // These are records available for manual review, not verified citations
 // linking a generated sentence to a source.
 export function getDraftReferenceSources(data: {
   profile?: { full_name?: string | null; major?: string | null } | null;
-  transcripts?: { weighted_gpa?: number | null; unweighted_gpa?: number | null }[] | null;
+  transcripts?: TranscriptGpa[] | null;
 }): DraftReferenceSource[] {
   const sources: DraftReferenceSource[] = [];
   const profileParts = [
@@ -35,9 +56,9 @@ export function getDraftReferenceSources(data: {
     sources.push({ id: "profile", type: "profile", content: profileParts.join(", ") });
   }
   data.transcripts?.forEach((transcript, index) => {
-    const gpa = transcript.weighted_gpa ?? transcript.unweighted_gpa;
-    if (typeof gpa === "number" && Number.isFinite(gpa)) {
-      sources.push({ id: `transcript_${index}`, type: "grade", content: `GPA: ${gpa}` });
+    const gpa = describeGpa(transcript, ": ");
+    if (gpa !== null) {
+      sources.push({ id: `transcript_${index}`, type: "grade", content: gpa });
     }
   });
   return sources;
@@ -47,13 +68,13 @@ export type DocumentKind = "personal_statement" | "resume" | "research_plan";
 
 interface PromptData {
   profile?: { full_name?: string | null; major?: string | null; target_degree?: string | null } | null;
-  transcripts?: { weighted_gpa?: number | null; unweighted_gpa?: number | null }[] | null;
+  transcripts?: TranscriptGpa[] | null;
   preferences?: { target_countries?: string[] | null; preferred_fields?: string[] | null } | null;
 }
 
 export function buildDocumentPrompt(type: DocumentKind, userData: PromptData, userDescription: string): string {
   const { profile, transcripts, preferences } = userData;
-  const gpa = transcripts?.[0]?.weighted_gpa ?? transcripts?.[0]?.unweighted_gpa;
+  const gpa = describeGpa(transcripts?.[0], "：");
   const academicContext = `学生学术与申请背景：
 - 专业：${profile?.major || "未设置"}
 - 目标学位：${profile?.target_degree || "未设置"}
@@ -61,7 +82,7 @@ export function buildDocumentPrompt(type: DocumentKind, userData: PromptData, us
 - 目标专业：${preferences?.preferred_fields?.join(", ") || "未设置"}`;
   const studentContext = `${academicContext}
 - 姓名：${profile?.full_name || "未设置"}
-- GPA：${typeof gpa === "number" && Number.isFinite(gpa) ? gpa : "未设置"}`;
+- ${gpa ?? "GPA：未设置"}`;
 
   let basePrompt = "";
   if (type === 'personal_statement') {

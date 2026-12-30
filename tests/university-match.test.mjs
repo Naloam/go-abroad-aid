@@ -5,7 +5,7 @@ import { transformWithEsbuild } from "vite";
 
 const source = new URL("../src/lib/university-match.ts", import.meta.url);
 const { code } = await transformWithEsbuild(await readFile(source, "utf8"), source.pathname);
-const { calculateMatchScore, compareMatchPriority, parseTuitionBudget } = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
+const { calculateMatchScore, compareMatchPriority, parseTuitionBudget, readTranscriptGpa } = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
 const prefs = {
   currentGpa: 3.5, degreeLevel: "master", budgetMin: 0, budgetMax: 5000,
   targetCountries: [], preferredFields: [],
@@ -90,4 +90,11 @@ test("programs at the requested degree level rank ahead of higher-scoring mismat
     { id: "phd", matchScore: mismatched.score, hasRecordedConflict: mismatched.hasRecordedConflict },
     { id: "master", matchScore: requested.score, hasRecordedConflict: requested.hasRecordedConflict },
   ].sort(compareMatchPriority).map((entry) => entry.id), ["master", "phd"]);
+});
+
+test("legacy zero-credit weighted GPA never becomes a matching score", () => {
+  assert.equal(readTranscriptGpa({weighted_gpa:0,total_credits:0,gpa_scale:"4.0标准制"}), null);
+  assert.equal(readTranscriptGpa({weighted_gpa:0,total_credits:3,gpa_scale:"4.0标准制"}), 0);
+  assert.equal(readTranscriptGpa({weighted_gpa:3,total_credits:3,gpa_scale:"5.0"}), null);
+  assert.equal(readTranscriptGpa({weighted_gpa:3,total_credits:null,gpa_scale:"4.0"}), null);
 });

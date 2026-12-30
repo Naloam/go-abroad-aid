@@ -52,3 +52,23 @@ export const parseGpaCredits = (input: string): number | null => {
   const value = Number(credits);
   return Number.isFinite(value) ? value : null;
 };
+
+// An absent denominator is not a failing grade. Zero-credit courses still
+// contribute to the separately labelled unweighted average.
+export function calculateGpaStats(grades: Array<{ parsedCredits: number; gpaPoints: number }>) {
+  const totalCredits = grades.reduce((sum, grade) => sum + grade.parsedCredits, 0);
+  if (!Number.isFinite(totalCredits) || grades.some(grade =>
+    !Number.isFinite(grade.parsedCredits) || grade.parsedCredits < 0 ||
+    !Number.isFinite(grade.gpaPoints) || grade.gpaPoints < 0 || grade.gpaPoints > 4)) return null;
+  const weighted = totalCredits > 0
+    ? grades.reduce((sum, grade) => sum + grade.gpaPoints * (grade.parsedCredits / totalCredits), 0)
+    : null;
+  const unweighted = grades.length
+    ? grades.reduce((sum, grade) => sum + grade.gpaPoints, 0) / grades.length
+    : null;
+  return {
+    totalCredits,
+    weightedGPA: weighted === null ? null : Number(weighted.toFixed(2)),
+    unweightedGPA: unweighted === null ? null : Number(unweighted.toFixed(2)),
+  };
+}

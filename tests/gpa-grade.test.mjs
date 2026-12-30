@@ -5,7 +5,7 @@ import { transformWithEsbuild } from "vite";
 
 const source = new URL("../src/lib/gpa-grade.ts", import.meta.url);
 const { code } = await transformWithEsbuild(await readFile(source, "utf8"), source.pathname);
-const { parseGpaPoints, parseGpaCredits } = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
+const { parseGpaPoints, parseGpaCredits, calculateGpaStats } = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
 const standard = "4.0标准制";
 const percentage = "百分制转4.0";
 
@@ -35,4 +35,22 @@ test("credits distinguish explicit zero and fractions from missing or invalid va
   for (const value of ["", " ", "-1", "2abc", "NaN", "Infinity", "2e3", "0x10", "9".repeat(400)]) {
     assert.equal(parseGpaCredits(value), null, value);
   }
+});
+
+test("no courses or all zero credits have no weighted GPA", () => {
+  assert.deepEqual(calculateGpaStats([]), {totalCredits:0,weightedGPA:null,unweightedGPA:null});
+  assert.deepEqual(calculateGpaStats([{parsedCredits:0,gpaPoints:4},{parsedCredits:0,gpaPoints:0}]),
+    {totalCredits:0,weightedGPA:null,unweightedGPA:2});
+});
+
+test("actual failure with credits is a real weighted zero; zero-credit courses do not affect it", () => {
+  assert.deepEqual(calculateGpaStats([{parsedCredits:3,gpaPoints:0},{parsedCredits:0,gpaPoints:4}]),
+    {totalCredits:3,weightedGPA:0,unweightedGPA:2});
+  assert.deepEqual(calculateGpaStats([{parsedCredits:1,gpaPoints:3},{parsedCredits:2,gpaPoints:4}]),
+    {totalCredits:3,weightedGPA:3.67,unweightedGPA:3.5});
+});
+
+test("invalid arithmetic does not create a NaN or infinite GPA", () => {
+  assert.equal(calculateGpaStats([{parsedCredits:1e308,gpaPoints:4},{parsedCredits:1e308,gpaPoints:4}]), null);
+  assert.deepEqual(calculateGpaStats([{parsedCredits:1e308,gpaPoints:4}]), {totalCredits:1e308,weightedGPA:4,unweightedGPA:4});
 });
