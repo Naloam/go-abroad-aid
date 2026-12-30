@@ -26,7 +26,7 @@ test("reference records preserve actual zero GPA and do not invent confidence", 
   const sources = getDraftReferenceSources({
     profile: { full_name: "Fixture Applicant", major: "Software Engineering" },
     transcripts: [
-      { weighted_gpa: 0, unweighted_gpa: 3.5 },
+      { weighted_gpa: 0, unweighted_gpa: 3.5, total_credits: 3 },
       { weighted_gpa: null, unweighted_gpa: 3.2 },
       { weighted_gpa: null, unweighted_gpa: null },
     ],
@@ -34,7 +34,7 @@ test("reference records preserve actual zero GPA and do not invent confidence", 
   assert.deepEqual(sources, [
     { id: "profile", type: "profile", content: "姓名: Fixture Applicant, 专业: Software Engineering" },
     { id: "transcript_0", type: "grade", content: "GPA: 0" },
-    { id: "transcript_1", type: "grade", content: "GPA: 3.2" },
+    { id: "transcript_1", type: "grade", content: "非加权 GPA: 3.2（加权 GPA 不可用）" },
   ]);
 });
 
@@ -49,7 +49,7 @@ test("missing input records do not become fabricated reference evidence", () => 
 test("each document has its own academic context rather than a reference to a previous request", () => {
   const data = {
     profile: { full_name: "Fixture Applicant", major: "Computer Science", target_degree: "MPhil" },
-    transcripts: [{ weighted_gpa: 0, unweighted_gpa: 3.5 }],
+    transcripts: [{ weighted_gpa: 0, unweighted_gpa: 3.5, total_credits: 3 }],
     preferences: { target_countries: ["Hong Kong"], preferred_fields: ["Computer Vision"] },
   };
   for (const kind of ["personal_statement", "resume", "research_plan"]) {
@@ -75,4 +75,13 @@ test("missing or non-finite GPA is not represented as a real score", () => {
   assert.match(missing, /\[待补充\]/);
   assert.match(buildDocumentPrompt("personal_statement", { transcripts: [{ weighted_gpa: null, unweighted_gpa: 3.2 }] }, ""), /GPA：3.2/);
   assert.match(buildDocumentPrompt("resume", { transcripts: [{ weighted_gpa: Infinity }] }, ""), /GPA：未设置/);
+});
+
+test("zero-credit legacy GPA is not represented as weighted zero in application drafts", () => {
+  const transcripts = [{weighted_gpa:0, unweighted_gpa:3.5, total_credits:0}];
+  const sources = getDraftReferenceSources({transcripts});
+  assert.equal(sources[0].content, "非加权 GPA: 3.5（加权 GPA 不可用）");
+  const prompt = buildDocumentPrompt("resume", {transcripts}, "");
+  assert.match(prompt, /非加权 GPA：3.5（加权 GPA 不可用）/);
+  assert.doesNotMatch(prompt, /GPA：0\n/);
 });

@@ -35,7 +35,7 @@ export function summarizeDashboard(transcripts: TranscriptResult, applications: 
   return {
     transcripts: readCount(transcripts),
     applications: readCount(applications),
-    latestGpa: knownScale && latest?.total_credits !== 0 &&
+    latestGpa: knownScale && typeof latest?.total_credits === "number" && Number.isFinite(latest.total_credits) && latest.total_credits > 0 &&
       typeof gpa === "number" && Number.isFinite(gpa) && gpa >= 0 && gpa <= 4 ? gpa : null,
     latestTranscriptName: latest?.name ?? null,
     latestGpaScale: latest?.gpa_scale ?? null,

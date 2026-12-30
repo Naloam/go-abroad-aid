@@ -19,7 +19,7 @@ test("latest recorded GPA stays zero instead of averaging overlapping transcript
 });
 
 test("unknown or unsupported GPA and zero total credits are not treated as a real zero", () => {
-  for (const extra of [{ weighted_gpa: null }, { weighted_gpa: 84.6 }, { total_credits: 0 }, { gpa_scale: "5.0" }]) {
+  for (const extra of [{ weighted_gpa: null }, { weighted_gpa: 84.6 }, { total_credits: 0 }, { total_credits: null }, { total_credits: -1 }, { gpa_scale: "5.0" }]) {
     const result = summarizeDashboard({ count: 1, error: null, data: [{ ...first, ...extra }] }, apps);
     assert.equal(result.latestGpa, null);
   }
