@@ -21,22 +21,27 @@ export interface DraftReferenceSource {
 }
 
 interface TranscriptGpa {
+  name?: string | null;
+  gpa_scale?: string | null;
   weighted_gpa?: number | null;
   unweighted_gpa?: number | null;
   total_credits?: number | null;
 }
 
 function describeGpa(transcript: TranscriptGpa | undefined, separator: string): string | null {
+  const scale = transcript?.gpa_scale;
+  // Do not infer the GPA denominator from the numeric value alone.
+  if (!scale || !["4.0", "4.0标准制", "百分制转4.0"].includes(scale)) return null;
   const credits = transcript?.total_credits;
   const weighted = transcript?.weighted_gpa;
   const unweighted = transcript?.unweighted_gpa;
   const valid = (gpa: number | null | undefined): gpa is number =>
     typeof gpa === "number" && Number.isFinite(gpa) && gpa >= 0 && gpa <= 4;
   if (typeof credits === "number" && Number.isFinite(credits) && credits > 0 && valid(weighted)) {
-    return `GPA${separator}${weighted}`;
+    return `单份成绩单记录的加权 GPA${separator}${weighted}/4.0（${scale}）`;
   }
   if (valid(unweighted)) {
-    return `非加权 GPA${separator}${unweighted}（加权 GPA 不可用）`;
+    return `单份成绩单记录的非加权 GPA${separator}${unweighted}/4.0（${scale}；加权 GPA 不可用）`;
   }
   return null;
 }
@@ -58,7 +63,7 @@ export function getDraftReferenceSources(data: {
   data.transcripts?.forEach((transcript, index) => {
     const gpa = describeGpa(transcript, ": ");
     if (gpa !== null) {
-      sources.push({ id: `transcript_${index}`, type: "grade", content: gpa });
+      sources.push({ id: `transcript_${index}`, type: "grade", content: `${transcript.name?.trim() || `成绩单 ${index + 1}`}：${gpa}` });
     }
   });
   return sources;
@@ -74,7 +79,11 @@ interface PromptData {
 
 export function buildDocumentPrompt(type: DocumentKind, userData: PromptData, userDescription: string): string {
   const { profile, transcripts, preferences } = userData;
-  const gpa = describeGpa(transcripts?.[0], "：");
+  // Records may cover overlapping semesters, or include only selected
+  // courses. Never choose the first record as the applicant's overall GPA.
+  const gpa = transcripts && transcripts.length > 1
+    ? "GPA：待核实（多份成绩单，须由学生确认口径及应使用的成绩；不得选择任意一份或平均）"
+    : describeGpa(transcripts?.[0], "：");
   const academicContext = `学生学术与申请背景：
 - 专业：${profile?.major || "未设置"}
 - 目标学位：${profile?.target_degree || "未设置"}
@@ -127,5 +136,5 @@ ${userDescription ? `学生自述：\n${userDescription}\n` : ''}
 ${userDescription ? '5. 请根据学生自述的研究兴趣和想法进行个性化撰写' : ''}`;
   }
 
-  return basePrompt + "\n事实约束：仅使用明确提供的事实，不得编造经历、奖项、成绩、论文或联系方式；缺少的事实写作 [待补充]。研究计划中的拟议方法与预期成果必须明确标为计划，而非已完成工作。";
+  return basePrompt + "\n事实约束：仅使用明确提供的事实，不得编造经历、奖项、成绩、论文或联系方式；缺少的事实写作 [待补充]。单份成绩单中的 GPA 仅代表该记录，不得推断累计 GPA；若成绩待核实或未设置，写作 [待补充]。研究计划中的拟议方法与预期成果必须明确标为计划，而非已完成工作。";
 }
