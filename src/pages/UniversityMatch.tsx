@@ -1,4 +1,4 @@
-import { calculateMatchScore, compareMatchPriority, readTranscriptGpa, parseTuitionBudget, type Preferences } from "@/lib/university-match";
+import { calculateMatchScore, compareMatchPriority, readTranscriptGpa, parseTuitionBudget, isFourPointGpa, isRecordedTuition, isRecordedQsRank, type Preferences } from "@/lib/university-match";
 import { useState, useEffect } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
@@ -364,12 +364,10 @@ const UniversityMatch = () => {
                                   <MapPin className="h-4 w-4" />
                                   {result.university.city}, {result.university.country}
                                 </span>
-                                {result.university.ranking_qs && (
-                                  <span className="flex items-center gap-1">
-                                    <Star className="h-4 w-4" />
-                                    QS排名: {result.university.ranking_qs}
-                                  </span>
-                                )}
+                                <span className="flex items-center gap-1">
+                                  <Star className="h-4 w-4" />
+                                  QS 排名：{isRecordedQsRank(result.university.ranking_qs) ? result.university.ranking_qs : "待核实"}
+                                </span>
                               </CardDescription>
                             </div>
                             <div className="text-right">
@@ -401,11 +399,11 @@ const UniversityMatch = () => {
                               </div>
                               <div className="flex items-center gap-2">
                                 <DollarSign className="h-4 w-4 text-muted-foreground" />
-                                <span>{result.tuition_usd == null ? "学费待核实" : `USD ${result.tuition_usd.toLocaleString()}/年`}</span>
+                                <span>{isRecordedTuition(result.tuition_usd) ? `USD ${result.tuition_usd.toLocaleString()}/年` : "学费待核实"}</span>
                               </div>
                               <div className="flex items-center gap-2">
                                 <TrendingUp className="h-4 w-4 text-muted-foreground" />
-                                <span>记录的最低 GPA：{result.min_gpa ?? "待核实"}</span>
+                                <span>记录的最低 GPA：{isFourPointGpa(result.min_gpa) ? result.min_gpa : "待核实"}</span>
                               </div>
                               <div className="flex items-center gap-2">
                                 <Globe className="h-4 w-4 text-muted-foreground" />

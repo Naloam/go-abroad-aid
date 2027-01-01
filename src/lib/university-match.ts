@@ -30,6 +30,14 @@ export function isFourPointGpa(gpa: number | null): gpa is number {
   return typeof gpa === "number" && Number.isFinite(gpa) && gpa >= 0 && gpa <= 4;
 }
 
+export function isRecordedTuition(tuition: unknown): tuition is number {
+  return typeof tuition === "number" && Number.isFinite(tuition) && tuition >= 0;
+}
+
+export function isRecordedQsRank(rank: unknown): rank is number {
+  return typeof rank === "number" && Number.isSafeInteger(rank) && rank > 0;
+}
+
 // Legacy records with zero or unknown total credits cannot establish weighted GPA.
 export function readTranscriptGpa(data: { weighted_gpa: number | null; total_credits: number | null; gpa_scale: string | null }): number | null {
   return ["4.0", "4.0标准制", "百分制转4.0"].includes(data.gpa_scale ?? "") &&
@@ -55,7 +63,11 @@ export function calculateMatchScore(program: MatchProgram, prefs: Preferences) {
     }
     if (isFourPointGpa(program.avg_gpa)) {
       const gap = currentGpa - program.avg_gpa;
-      score += gap >= 0.3 ? 40 : gap >= 0 ? 30 : gap >= -0.2 ? 20 : 5;
+      // GPA inputs are bounded to 4.0. Allow only binary floating-point
+      // representation noise at preference-score thresholds (e.g. 3.5 - 3.2).
+      // Do not apply this tolerance to the separate minimum GPA check.
+      const tolerance = 4 * Number.EPSILON;
+      score += gap >= 0.3 - tolerance ? 40 : gap >= 0 ? 30 : gap >= -0.2 - tolerance ? 20 : 5;
       reasons.push(`GPA 数值对照：${currentGpa} / 项目记录均值 ${program.avg_gpa}`);
     } else {
       warnings.push("项目平均 GPA 缺失或无法比较");
@@ -88,7 +100,7 @@ export function calculateMatchScore(program: MatchProgram, prefs: Preferences) {
   }
 
   // Compare listed tuition before optional funding, with no assumed award.
-  if (program.tuition_usd == null || !Number.isFinite(program.tuition_usd) || program.tuition_usd < 0) {
+  if (!isRecordedTuition(program.tuition_usd)) {
     warnings.push("学费未录入或待核实");
   } else if (program.tuition_usd > prefs.budgetMax) {
     hasRecordedConflict = true;
@@ -105,13 +117,16 @@ export function calculateMatchScore(program: MatchProgram, prefs: Preferences) {
     warnings.push("奖学金信息待核实");
   }
 
-  // 排名加分 (5分)
-  if (program.university.ranking_qs && program.university.ranking_qs <= 50) {
+  // A missing/invalid ordinal rank is not a top-ranked university.
+  const rank = program.university.ranking_qs;
+  if (!isRecordedQsRank(rank)) {
+    warnings.push("QS 排名缺失或待核实");
+  } else if (rank <= 50) {
     score += 5;
-    reasons.push(`世界顶尖大学`);
-  } else if (program.university.ranking_qs && program.university.ranking_qs <= 200) {
+    reasons.push("记录 QS 排名前 50");
+  } else if (rank <= 200) {
     score += 3;
-    reasons.push(`世界知名大学`);
+    reasons.push("记录 QS 排名前 200");
   }
 
   return { score, reasons, warnings, hasRecordedConflict };

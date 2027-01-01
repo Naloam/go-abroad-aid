@@ -98,3 +98,46 @@ test("legacy zero-credit weighted GPA never becomes a matching score", () => {
   assert.equal(readTranscriptGpa({weighted_gpa:3,total_credits:3,gpa_scale:"5.0"}), null);
   assert.equal(readTranscriptGpa({weighted_gpa:3,total_credits:null,gpa_scale:"4.0"}), null);
 });
+
+test("GPA scoring treats decimal threshold boundaries consistently", () => {
+  const base = { ...program, min_gpa: null, tuition_usd: null, university: { country: "Test", ranking_qs: null } };
+  for (const [currentGpa, avg_gpa, points] of [
+    [3.5, 3.2, 40], [4, 3.7, 40], [3.49, 3.2, 30],
+    [3.0, 3.2, 20], [2.99, 3.2, 5], [3.2, 3.2, 30],
+    [3.1999999, 3.2, 20], [3.4999999, 3.2, 30], [2.9999999, 3.2, 5],
+  ]) {
+    const result = calculateMatchScore({ ...base, avg_gpa }, { ...prefs, currentGpa });
+    assert.equal(result.score, 45 + points, `${currentGpa} / ${avg_gpa}`);
+  }
+});
+
+test("minimum GPA conflict is not rounded away by preference score tolerance", () => {
+  const result = calculateMatchScore({ ...program, min_gpa: 3.5 }, { ...prefs, currentGpa: 3.4999999 });
+  assert.equal(result.hasRecordedConflict, true);
+  assert.match(result.warnings.join(" "), /低于记录的最低 GPA/);
+});
+
+test("only positive integer recorded ranks receive QS points", () => {
+  const base = { ...program, min_gpa: null, avg_gpa: null, tuition_usd: null };
+  for (const rank of [null, 0, -1, 49.5, NaN, Infinity, -Infinity, "20", Number.MAX_SAFE_INTEGER + 1]) {
+    const result = calculateMatchScore({ ...base, university: { country: "Test", ranking_qs: rank } }, prefs);
+    assert.equal(result.score, 45, String(rank));
+    assert.match(result.warnings.join(" "), /QS 排名.*待核实/);
+    assert.ok(!result.reasons.some(reason => reason.includes("大学")));
+  }
+  for (const [rank, points] of [[1, 5], [50, 5], [51, 3], [200, 3], [201, 0]]) {
+    const result = calculateMatchScore({ ...base, university: { country: "Test", ranking_qs: rank } }, prefs);
+    assert.equal(result.score, 45 + points, String(rank));
+    assert.doesNotMatch(result.warnings.join(" "), /QS 排名.*待核实/);
+  }
+});
+
+test("bad tuition values are unknown rather than affordable or a budget conflict", () => {
+  const base = { ...program, min_gpa: null, avg_gpa: null, university: { country: "Test", ranking_qs: null } };
+  for (const tuition_usd of [null, -1, NaN, Infinity, "0"]) {
+    const result = calculateMatchScore({ ...base, tuition_usd }, prefs);
+    assert.equal(result.score, 45);
+    assert.equal(result.hasRecordedConflict, false);
+    assert.match(result.warnings.join(" "), /学费未录入或待核实/);
+  }
+});
