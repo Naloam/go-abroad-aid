@@ -11,8 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Calendar, CalendarIcon, Clock, Plus, AlertTriangle, CheckCircle } from "lucide-react";
 import { Header } from "@/components/Header";
 import { useToast } from "@/hooks/use-toast";
-import { format, parseISO, differenceInDays } from "date-fns";
-import { zhCN } from "date-fns/locale";
+import { deadlineInfo, formatCalendarDate, type DeadlineState } from "@/lib/deadline";
 
 interface TimelineItem {
   id: string;
@@ -146,14 +145,15 @@ const ApplicationTimeline = () => {
     return statusConfig[status as keyof typeof statusConfig] || statusConfig.not_started;
   };
 
-  const getDaysUntilDeadline = (deadline: string) => {
-    return differenceInDays(parseISO(deadline), new Date());
-  };
+  // Use one local date per render so summary counts and row labels agree.
+  const now = new Date();
+  const timelines = items.map(item => ({ item, deadline: deadlineInfo(item.application_deadline, item.status, "application", now) }));
 
-  const getUrgencyIcon = (daysLeft: number) => {
-    if (daysLeft < 0) return <AlertTriangle className="h-4 w-4 text-red-500" />;
-    if (daysLeft < 30) return <AlertTriangle className="h-4 w-4 text-orange-500" />;
-    if (daysLeft < 60) return <Clock className="h-4 w-4 text-yellow-500" />;
+  const getUrgencyIcon = (state: DeadlineState, days: number | null) => {
+    if (state === "overdue") return <AlertTriangle className="h-4 w-4 text-red-500" />;
+    if (state === "upcoming") return <AlertTriangle className="h-4 w-4 text-orange-500" />;
+    if (state === "unknown") return <Clock className="h-4 w-4 text-muted-foreground" />;
+    if (state === "later" && days !== null && days < 60) return <Clock className="h-4 w-4 text-yellow-500" />;
     return <CheckCircle className="h-4 w-4 text-green-500" />;
   };
 
@@ -196,9 +196,9 @@ const ApplicationTimeline = () => {
           <Card className="shadow-card">
             <CardContent className="p-6">
               <div className="text-2xl font-bold text-orange-500">
-                {items.filter(item => getDaysUntilDeadline(item.application_deadline) < 30).length}
+                {timelines.filter(({ deadline }) => deadline.state === "upcoming").length}
               </div>
-              <p className="text-sm text-muted-foreground">30天内截止</p>
+              <p className="text-sm text-muted-foreground">30天内截止（未提交）</p>
             </CardContent>
           </Card>
           <Card className="shadow-card">
@@ -325,10 +325,9 @@ const ApplicationTimeline = () => {
               </CardContent>
             </Card>
           ) : (
-            items.map((item) => {
-              const daysLeft = getDaysUntilDeadline(item.application_deadline);
+            timelines.map(({ item, deadline }) => {
               const statusConfig = getStatusBadge(item.status);
-              const urgencyIcon = getUrgencyIcon(daysLeft);
+              const urgencyIcon = getUrgencyIcon(deadline.state, deadline.days);
 
               return (
                 <Card key={item.id} className="shadow-card hover:shadow-hover transition-all duration-300">
@@ -362,10 +361,12 @@ const ApplicationTimeline = () => {
                         <div>
                           <p className="text-sm font-medium">申请截止</p>
                           <p className="text-sm text-muted-foreground">
-                            {format(parseISO(item.application_deadline), 'MM月dd日', { locale: zhCN })}
-                            <span className={`ml-2 ${daysLeft < 0 ? 'text-red-500' : daysLeft < 30 ? 'text-orange-500' : 'text-green-500'}`}>
-                              ({daysLeft < 0 ? `已过期 ${Math.abs(daysLeft)} 天` : `还有 ${daysLeft} 天`})
-                            </span>
+                            {deadline.dateLabel}
+                            {deadline.countdown && (
+                              <span className={`ml-2 ${deadline.state === "overdue" ? 'text-red-500' : deadline.state === "upcoming" ? 'text-orange-500' : 'text-green-500'}`}>
+                                ({deadline.countdown})
+                              </span>
+                            )}
                           </p>
                         </div>
                       </div>
@@ -376,7 +377,7 @@ const ApplicationTimeline = () => {
                           <div>
                             <p className="text-sm font-medium">提前批截止</p>
                             <p className="text-sm text-muted-foreground">
-                              {format(parseISO(item.early_deadline), 'MM月dd日', { locale: zhCN })}
+                              {formatCalendarDate(item.early_deadline)}
                             </p>
                           </div>
                         </div>

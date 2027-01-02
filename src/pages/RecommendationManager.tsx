@@ -11,8 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Users, Mail, Plus, Calendar, AlertCircle } from "lucide-react";
 import { Header } from "@/components/Header";
 import { useToast } from "@/hooks/use-toast";
-import { format, parseISO, differenceInDays } from "date-fns";
-import { zhCN } from "date-fns/locale";
+import { deadlineInfo, formatCalendarDate } from "@/lib/deadline";
 
 interface RecommendationLetter {
   id: string;
@@ -155,10 +154,11 @@ const RecommendationManager = () => {
     return statusConfig[status as keyof typeof statusConfig] || statusConfig.pending;
   };
 
-  const getDaysUntilDeadline = (deadline?: string) => {
-    if (!deadline) return null;
-    return differenceInDays(parseISO(deadline), new Date());
-  };
+  const now = new Date();
+  const recommendations = letters.map(letter => ({
+    letter,
+    deadline: deadlineInfo(letter.submission_deadline, letter.status, "recommendation", now),
+  }));
 
   if (loading) {
     return (
@@ -215,9 +215,9 @@ const RecommendationManager = () => {
           <Card className="shadow-card">
             <CardContent className="p-6">
               <div className="text-2xl font-bold text-orange-500">
-                {letters.filter(letter => letter.submission_deadline && getDaysUntilDeadline(letter.submission_deadline)! < 14).length}
+                {recommendations.filter(({ deadline }) => deadline.state === "upcoming").length}
               </div>
-              <p className="text-sm text-muted-foreground">2周内截止</p>
+              <p className="text-sm text-muted-foreground">2周内截止（未提交）</p>
             </CardContent>
           </Card>
         </div>
@@ -344,13 +344,12 @@ const RecommendationManager = () => {
               </CardContent>
             </Card>
           ) : (
-            letters.map((letter) => {
+            recommendations.map(({ letter, deadline }) => {
               const statusConfig = getStatusBadge(letter.status);
-              const daysLeft = letter.submission_deadline ? getDaysUntilDeadline(letter.submission_deadline) : null;
-              const isUrgent = daysLeft !== null && daysLeft < 14;
+              const isUrgent = deadline.state === "upcoming";
 
               return (
-                <Card key={letter.id} className={`shadow-card hover:shadow-hover transition-all duration-300 ${isUrgent && daysLeft! >= 0 ? 'border-orange-500' : ''}`}>
+                <Card key={letter.id} className={`shadow-card hover:shadow-hover transition-all duration-300 ${deadline.state === 'overdue' ? 'border-red-500' : isUrgent ? 'border-orange-500' : ''}`}>
                   <CardContent className="p-6">
                     <div className="flex items-center justify-between mb-4">
                       <div className="flex-1">
@@ -358,7 +357,7 @@ const RecommendationManager = () => {
                           <Users className="h-5 w-5 text-primary" />
                           <h3 className="text-lg font-semibold">{letter.recommender_name}</h3>
                           <Badge variant={statusConfig.variant}>{statusConfig.label}</Badge>
-                          {isUrgent && daysLeft! >= 0 && (
+                          {isUrgent && (
                             <Badge variant="destructive" className="animate-pulse">
                               <AlertCircle className="h-3 w-3 mr-1" />
                               紧急
@@ -402,7 +401,7 @@ const RecommendationManager = () => {
                         <div>
                           <p className="text-sm font-medium text-foreground">请求日期</p>
                           <p className="text-sm text-muted-foreground">
-                            {format(parseISO(letter.request_date), 'yyyy年MM月dd日', { locale: zhCN })}
+                            {formatCalendarDate(letter.request_date)}
                           </p>
                         </div>
                       )}
@@ -411,10 +410,10 @@ const RecommendationManager = () => {
                         <div>
                           <p className="text-sm font-medium text-foreground">提交截止</p>
                           <p className="text-sm text-muted-foreground">
-                            {format(parseISO(letter.submission_deadline), 'yyyy年MM月dd日', { locale: zhCN })}
-                            {daysLeft !== null && (
-                              <span className={`ml-2 ${daysLeft < 0 ? 'text-red-500' : daysLeft < 14 ? 'text-orange-500' : 'text-green-500'}`}>
-                                ({daysLeft < 0 ? `已过期 ${Math.abs(daysLeft)} 天` : `还有 ${daysLeft} 天`})
+                            {deadline.dateLabel}
+                            {deadline.countdown && (
+                              <span className={`ml-2 ${deadline.state === "overdue" ? 'text-red-500' : isUrgent ? 'text-orange-500' : 'text-green-500'}`}>
+                                ({deadline.countdown})
                               </span>
                             )}
                           </p>
